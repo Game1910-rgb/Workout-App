@@ -80,7 +80,7 @@ h2{font-size:18px;font-weight:700;letter-spacing:-.2px}h3{font-size:16px;font-we
 .switch.on i{transform:translateX(20px)}
 
 /* Eingaben */
-input[type=text],input[type=number],input[type=search],input[type=date],select,textarea{background:rgba(255,255,255,.07);border:1px solid var(--stroke);border-radius:13px;padding:11px;width:100%;font-size:16px;transition:border-color .2s,background .2s;-webkit-appearance:none;appearance:none}
+input[type=text],input[type=number],input[type=search],input[type=date],input[type=datetime-local],select,textarea{background:rgba(255,255,255,.07);border:1px solid var(--stroke);border-radius:13px;padding:11px;width:100%;font-size:16px;transition:border-color .2s,background .2s;-webkit-appearance:none;appearance:none}
 input:focus,select:focus{outline:none;border-color:var(--accent);background:rgba(91,155,255,.1)}
 input::placeholder{color:rgba(235,240,255,.35)}
 select{background-image:linear-gradient(45deg,transparent 50%,#aab 50%),linear-gradient(135deg,#aab 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:32px}
@@ -187,3 +187,4 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 5px}
 .seg button.on{background:rgba(255,255,255,.16);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
 
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+input[type=datetime-local],input[type=date]{color-scheme:dark;min-height:46px}

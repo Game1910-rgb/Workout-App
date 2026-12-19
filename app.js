@@ -10,6 +10,7 @@ const inVal = n => n == null ? '' : String(n).replace('.', ',');
 const DAY = 86400000;
 const fmtDate = (t, o = { day: '2-digit', month: '2-digit', year: '2-digit' }) => new Date(t).toLocaleDateString('de-DE', o);
 const fmtDur = ms => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+const toLocalInput = t => { const d = new Date(t); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 const e1rm = (w, r) => (!w || !r) ? 0 : (r === 1 ? w : w * (1 + r / 30));
 
 const ICON = {
@@ -154,7 +155,8 @@ function bestSet(sets) { return sets.reduce((a, s) => (setE1rm(s) || setMaxR(s))
 function renderTrain() {
   if (S.active) return renderLogger();
   setTitle('Training');
-  let h = `<button class="btn block big" data-a="start-empty">＋ Freies Training starten</button><div class="gap"></div>`;
+  let h = `<button class="btn block big" data-a="start-empty">＋ Freies Training starten</button><div class="gap"></div>
+    <button class="btn sec block" data-a="backlog">🕓 Vergangenes Training nachtragen</button><div class="gap"></div>`;
   const last = S.settings.lastExport || 0;
   if (S.sessions.length >= 3 && Date.now() - last > 14 * DAY)
     h += `<div class="card warn-card"><b>Backup fällig</b><div class="small muted">Deine Daten liegen nur auf diesem iPhone. Exportiere sie ab und zu in die Dateien-App oder iCloud.</div>
@@ -183,17 +185,21 @@ function newEntry(exId, sets = 3, reps = null, rest = null, uni = null) {
   return { exId, rest: rest ?? S.settings.defaultRest, targetReps: reps, uni: !!(uni || lastEntryUni(exId) || UNI.has(exId)), sets: Array.from({ length: sets }, () => ({ w: null, r: null, done: false })) };
 }
 function lastEntryUni(exId) { for (let i = S.sessions.length - 1; i >= 0; i--) { const en = S.sessions[i].entries.find(e => e.exId === exId); if (en) return !!en.uni; } return false; }
-function startSession(tpl) {
-  S.active = { id: uid(), name: tpl ? tpl.name : 'Freies Training', templateId: tpl?.id || null, start: Date.now(),
+function startSession(tpl, pastStart, pastDur) {
+  S.active = { id: uid(), name: tpl ? tpl.name : 'Freies Training', templateId: tpl?.id || null, start: pastStart || Date.now(),
+    ...(pastStart ? { past: true, dur: pastDur || 60 } : {}),
     entries: tpl ? tpl.items.map(i => newEntry(i.exId, i.sets, i.reps, i.rest, i.uni)) : [] };
-  save('active'); S.tab = 'train'; render(true); keepAwake();
+  save('active'); S.tab = 'train'; render(true); if (!pastStart) keepAwake();
   if (!tpl) openPicker(id => { S.active.entries.push(newEntry(id)); save('active'); render(); });
 }
 
 function renderLogger() {
   const a = S.active;
-  setTitle(a.editOf ? 'Bearbeiten' : 'Training', `<span class="clock" id="clock"></span>`);
-  let h = `<div class="card"><input type="text" class="title-input" data-f="sname" value="${esc(a.name)}" aria-label="Name"></div>`;
+  const fixedTime = a.editOf || a.past;
+  setTitle(a.editOf ? 'Bearbeiten' : a.past ? 'Nachtragen' : 'Training', fixedTime ? '' : `<span class="clock" id="clock"></span>`);
+  let h = `<div class="card"><input type="text" class="title-input" data-f="sname" value="${esc(a.name)}" aria-label="Name">
+    ${fixedTime ? `<div class="row" style="margin-top:6px"><div class="grow"><label style="margin-top:0">Datum & Uhrzeit</label><input type="datetime-local" data-f="sstart" value="${toLocalInput(a.start)}" max="${toLocalInput(Date.now())}"></div>
+      <div style="width:96px"><label style="margin-top:0">Dauer (min)</label><input type="text" inputmode="numeric" data-f="sdur" value="${a.dur ?? Math.round(((a.end || a.start) - a.start) / 60000)}"></div></div>` : ''}</div>`;
   a.entries.forEach((en, i) => {
     const e = ex(en.exId), last = lastEntryFor(en.exId, a.start), prev = last && last.sets;
     const isT = e.type === 't', uni = !!en.uni;
@@ -240,7 +246,7 @@ function toggleSet(i, j) {
   st.done = true; save('active'); render();
   if (navigator.vibrate) navigator.vibrate(15);
   const moreLeft = S.active.entries.some(x => x.sets.some(s => !s.done));
-  if (moreLeft && en.rest > 0) Timer.start(en.rest);
+  if (moreLeft && en.rest > 0 && !S.active.past && !S.active.editOf) Timer.start(en.rest);
 }
 
 async function finishSession() {
@@ -251,7 +257,9 @@ async function finishSession() {
     if (await confirmBox('Keine Sätze abgehakt. Training verwerfen?', 'Verwerfen', true)) discardSession(true);
     return;
   }
-  if (!a.editOf) a.end = Date.now();
+  if (a.editOf || a.past) a.end = a.start + Math.max(1, a.dur ?? Math.round(((a.end || a.start) - a.start) / 60000)) * 60000;
+  else a.end = Date.now();
+  const wasPast = a.past; delete a.past; delete a.dur;
   const prs = [];
   for (const en of a.entries) {
     const e = ex(en.exId);
@@ -273,10 +281,10 @@ async function finishSession() {
   render(true); window.scrollTo(0, 0);
   if (prs.length) openSheet(`<div class="center"><div class="trophy">🏆</div><h2>Neuer Rekord!</h2></div>${prs.map(p => `<div class="chip good">${esc(p)}</div>`).join('')}
     <button class="btn block" style="margin-top:16px" onclick="closeSheet()">Stark!</button>`);
-  else toast(editOf ? 'Gespeichert' : `Training gespeichert 💪 ${sessSetCount(a)} Sätze`);
+  else toast(editOf ? 'Gespeichert' : wasPast ? `Nachgetragen für ${fmtDate(a.start, { weekday: 'short', day: '2-digit', month: '2-digit' })} ✓` : `Training gespeichert 💪 ${sessSetCount(a)} Sätze`);
 }
 async function discardSession(force) {
-  if (!force && !(await confirmBox(S.active.editOf ? 'Änderungen verwerfen?' : 'Training wirklich verwerfen?', 'Verwerfen', true))) return;
+  if (!force && !(await confirmBox(S.active.editOf ? 'Änderungen verwerfen?' : S.active.past ? 'Nachtrag verwerfen?' : 'Training wirklich verwerfen?', 'Verwerfen', true))) return;
   S.active = null; Timer.stop(); releaseAwake(); save('active'); render(true);
 }
 
@@ -381,6 +389,17 @@ function openSamplePlans() {
   openSheet(`<div class="sheet-head"><h2>Beispielpläne</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
     <h3>🏋️ Gym</h3>${group('Gym')}<h3 style="margin-top:16px">🤸 Calisthenics</h3>${group('Calisthenics')}
     <div class="small muted" style="margin-top:12px">Du kannst jeden Plan danach frei anpassen.</div>`);
+}
+function openBacklog() {
+  if (S.active) { toast('Beende erst das laufende Training'); return; }
+  const y = new Date(Date.now() - DAY); y.setHours(18, 0, 0, 0);
+  openSheet(`<div class="sheet-head"><h2>Training nachtragen</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    <div class="small muted">Trag ein Training ein, das du schon gemacht hast. Der Pausentimer bleibt dabei aus.</div>
+    <label>Wann war das Training?</label><input type="datetime-local" id="bl-date" value="${toLocalInput(y)}" max="${toLocalInput(Date.now())}">
+    <div class="row wrap" style="margin-top:6px">${[1, 2, 3].map(d => `<button class="chip" data-a="bl-day" data-d="${d}">${d === 1 ? 'Gestern' : d === 2 ? 'Vorgestern' : 'Vor 3 Tagen'}</button>`).join('')}</div>
+    <label>Dauer (Minuten)</label><input type="text" inputmode="numeric" id="bl-dur" value="60">
+    <label>Plan</label><select id="bl-plan"><option value="">Freies Training</option>${S.templates.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
+    <button class="btn block" style="margin-top:16px" data-a="backlog-go">Weiter zu den Übungen</button>`);
 }
 function addSample(i) {
   const [name, , items] = SAMPLE_PLANS[i];
@@ -629,7 +648,7 @@ function renderMore() {
     <button class="btn danger block" style="margin-top:10px" data-a="wipe">Alle Daten löschen</button></div>
   <div class="small muted" style="text-align:center">Workout · Version ${APP_VERSION}</div>`;
 }
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 
 async function exportData() {
   const data = { app: 'workout', version: 2, exportedAt: new Date().toISOString(), exercises: S.exercises.filter(e => !e.builtin || e.hidden), templates: S.templates, sessions: S.sessions, body: S.body, settings: S.settings };
@@ -726,9 +745,11 @@ document.addEventListener('input', e => {
   const v = e.target.value;
   if (['w', 'r', 'w2', 'r2'].includes(f)) { const { i, j } = e.target.dataset; S.active.entries[i].sets[j][f] = num(v); save('active'); }
   else if (f === 'sname') { S.active.name = v; save('active'); }
+  else if (f === 'sdur') { const n = parseInt(v, 10); if (n > 0) { S.active.dur = n; save('active'); } }
   else if (f.startsWith('set-')) { const n = parseInt(v, 10); if (n > 0) { S.settings[f.slice(4)] = n; if (S.settings.targetMax < S.settings.targetMin) S.settings.targetMax = S.settings.targetMin; save('settings'); } }
 });
 document.addEventListener('change', e => {
+  if (e.target.dataset.f === 'sstart' && e.target.value) { const t = new Date(e.target.value).getTime(); if (t && t <= Date.now()) { S.active.start = t; save('active'); render(); } else toast('Das Datum darf nicht in der Zukunft liegen'); }
   if (e.target.dataset.f === 'progEx') { S.progEx = e.target.value; render(); }
   if (e.target.id === 'import-file' && e.target.files[0]) { importData(e.target.files[0]); e.target.value = ''; }
   if (e.target.dataset.pl) { const it = editTpl.items[e.target.dataset.i], n = parseInt(e.target.value, 10); it[e.target.dataset.pl] = isNaN(n) ? (e.target.dataset.pl === 'reps' ? null : it[e.target.dataset.pl]) : n; }
@@ -738,6 +759,14 @@ const actions = {
   'start-empty': () => { if (S.active) { S.tab = 'train'; render(); return; } startSession(null); },
   'start-tpl': d => { if (S.active) { toast('Es läuft schon ein Training'); S.tab = 'train'; render(); return; } startSession(S.templates.find(t => t.id === d.id)); },
   'sample-plans': openSamplePlans,
+  'backlog': openBacklog,
+  'bl-day': d => { const x = new Date(Date.now() - +d.d * DAY); const cur = new Date($('#bl-date').value || x); x.setHours(cur.getHours() || 18, cur.getMinutes() || 0, 0, 0); $('#bl-date').value = toLocalInput(x); },
+  'backlog-go': () => {
+    const v = $('#bl-date').value; const t = v ? new Date(v).getTime() : NaN;
+    if (!t || t > Date.now()) return toast('Bitte ein Datum in der Vergangenheit wählen');
+    const dur = parseInt($('#bl-dur').value, 10) || 60, tid = $('#bl-plan').value;
+    closeSheet(); startSession(tid ? S.templates.find(x => x.id === tid) : null, t, dur);
+  },
   'add-sample': d => addSample(+d.i),
   'quick-del-plan': d => deletePlanNow(d.id),
   'toggle-set': d => toggleSet(+d.i, +d.j),
