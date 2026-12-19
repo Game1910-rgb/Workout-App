@@ -13,6 +13,14 @@ const fmtDur = ms => { const m = Math.round(ms / 60000); return m >= 60 ? `${Mat
 const toLocalInput = t => { const d = new Date(t); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 const e1rm = (w, r) => (!w || !r) ? 0 : (r === 1 ? w : w * (1 + r / 30));
 
+// Satz-Intensität (Reps in Reserve). Alte Sätze ohne Angabe zählen wie "ideal".
+const EFFORT = {
+  max: { label: 'Max', sub: '0 im Tank', icon: '🔥', cls: 'max' },
+  ideal: { label: 'Ideal', sub: '1–3 im Tank', icon: '💪', cls: 'ideal' },
+  easy: { label: 'Leicht', sub: 'zählt nicht', icon: '🌱', cls: 'easy' },
+};
+const isHard = st => st.rir !== 'easy';
+let pendingEffort = null;
 const ICON = {
   train: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
   plans: '<svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>',
@@ -131,7 +139,7 @@ function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); const wd 
 function muscleSets(sessions) {
   const m = {}; Object.keys(MUSCLES).forEach(k => m[k] = 0);
   for (const s of sessions) for (const en of s.entries) {
-    const e = ex(en.exId), n = en.sets.length;
+    const e = ex(en.exId), n = en.sets.filter(isHard).length;
     e.primary.forEach(k => { if (k in m) m[k] += n; });
     e.secondary.forEach(k => { if (k in m) m[k] += n * 0.5; });
   }
@@ -139,15 +147,16 @@ function muscleSets(sessions) {
 }
 function sessVolume(s) { let v = 0; for (const en of s.entries) if (ex(en.exId).type !== 't') for (const st of en.sets) v += setVol(st); return v; }
 function sessSetCount(s) { return s.entries.reduce((a, en) => a + en.sets.length, 0); }
+function sessHardCount(s) { return s.entries.reduce((a, en) => a + en.sets.filter(isHard).length, 0); }
 function sideLabel(e, w, r) {
   if (e.type === 't') return `${fmtNum(r)} s`;
   if (e.type === 'bw') return w ? `+${fmtNum(w)}×${fmtNum(r)}` : `${fmtNum(r)} Wdh`;
   return `${fmtNum(w)}×${fmtNum(r)}`;
 }
-function setLabel(e, st) {
+function setLabel(e, st, plain) {
   const sd = sides(st);
-  if (sd.length === 1) return sideLabel(e, st.w, st.r);
-  return `L ${sideLabel(e, st.w, st.r)} / R ${sideLabel(e, st.w2, st.r2)}`;
+  const base = sd.length === 1 ? sideLabel(e, st.w, st.r) : `L ${sideLabel(e, st.w, st.r)} / R ${sideLabel(e, st.w2, st.r2)}`;
+  return plain || !st.rir || st.rir === 'ideal' ? base : `${base} ${EFFORT[st.rir].icon}`;
 }
 function bestSet(sets) { return sets.reduce((a, s) => (setE1rm(s) || setMaxR(s)) > (setE1rm(a) || setMaxR(a)) ? s : a, sets[0]); }
 
@@ -221,8 +230,11 @@ function renderLogger() {
           <td class="prev">${lbl ? `<b class="side">${lbl}</b>` : ''}${ps ? sideLabel(e, ps[0], ps[1]) : '–'}</td>
           ${isT ? '' : `<td><input type="text" inputmode="decimal" data-f="${fw}" data-i="${i}" data-j="${j}" value="${inVal(st[fw])}" placeholder="${phW}"></td>`}
           <td><input type="text" inputmode="decimal" data-f="${fr}" data-i="${i}" data-j="${j}" value="${inVal(st[fr])}" placeholder="${phR}"></td>
-          ${k === 0 ? `<td ${uni ? 'rowspan="2"' : ''}><button class="chk" data-a="toggle-set" data-i="${i}" data-j="${j}"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></button></td>` : ''}</tr>`;
+          ${k === 0 ? `<td ${uni ? 'rowspan="2"' : ''}><button class="chk ${st.done ? 'eff-' + (st.rir || 'ideal') : ''} ${pendingEffort && pendingEffort.i === i && pendingEffort.j === j ? 'pending' : ''}" data-a="toggle-set" data-i="${i}" data-j="${j}">${st.done && st.rir && st.rir !== 'ideal' ? `<span class="eff-ico">${EFFORT[st.rir].icon}</span>` : '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}</button></td>` : ''}</tr>`;
       });
+      if (pendingEffort && pendingEffort.i === i && pendingEffort.j === j)
+        h += `<tr class="effort-row"><td colspan="${isT ? 4 : 5}"><div class="effort-pick"><span class="small muted">Wie schwer war Satz ${j + 1}?</span><div class="effort-btns">
+          ${Object.entries(EFFORT).map(([k, v]) => `<button class="eff eff-${v.cls}" data-a="set-effort" data-k="${k}"><b>${v.icon} ${v.label}</b><span>${v.sub}</span></button>`).join('')}</div></div></td></tr>`;
     });
     h += `</table><div class="row between"><button class="link" data-a="add-set" data-i="${i}">＋ Satz</button>
       <button class="link muted" data-a="del-set" data-i="${i}">− Satz</button></div></div>`;
@@ -235,7 +247,8 @@ function renderLogger() {
 
 function toggleSet(i, j) {
   const en = S.active.entries[i], st = en.sets[j], e = ex(en.exId);
-  if (st.done) { st.done = false; save('active'); render(); return; }
+  if (st.done) { st.done = false; delete st.rir; pendingEffort = null; save('active'); render(); return; }
+  if (pendingEffort && pendingEffort.i === i && pendingEffort.j === j) { pendingEffort = null; render(); return; }
   document.querySelectorAll(`input[data-i="${i}"][data-j="${j}"]`).forEach(inp => { if (inp.value === '' && inp.placeholder) st[inp.dataset.f] = num(inp.placeholder); });
   const fields = en.uni ? [['w', 'r'], ['w2', 'r2']] : [['w', 'r']];
   for (const [fw, fr] of fields) {
@@ -243,7 +256,13 @@ function toggleSet(i, j) {
     if (st[fr] == null) { toast(e.type === 't' ? 'Bitte Sekunden eintragen' : 'Bitte Wiederholungen eintragen'); return; }
   }
   if (!en.uni) { delete st.w2; delete st.r2; }
-  st.done = true; save('active'); render();
+  pendingEffort = { i, j }; save('active'); render();
+}
+function chooseEffort(k) {
+  if (!pendingEffort) return;
+  const { i, j } = pendingEffort; pendingEffort = null;
+  const en = S.active.entries[i], st = en.sets[j];
+  st.done = true; st.rir = k; save('active'); render();
   if (navigator.vibrate) navigator.vibrate(15);
   const moreLeft = S.active.entries.some(x => x.sets.some(s => !s.done));
   if (moreLeft && en.rest > 0 && !S.active.past && !S.active.editOf) Timer.start(en.rest);
@@ -252,7 +271,7 @@ function toggleSet(i, j) {
 async function finishSession() {
   const a = clone(S.active);
   a.entries = a.entries.map(en => ({ exId: en.exId, rest: en.rest, uni: !!en.uni,
-    sets: en.sets.filter(s => s.done).map(s => en.uni ? { w: s.w, r: s.r, w2: s.w2 ?? null, r2: s.r2 ?? null } : { w: s.w, r: s.r }) })).filter(en => en.sets.length);
+    sets: en.sets.filter(s => s.done).map(s => Object.assign(en.uni ? { w: s.w, r: s.r, w2: s.w2 ?? null, r2: s.r2 ?? null } : { w: s.w, r: s.r }, s.rir ? { rir: s.rir } : {})) })).filter(en => en.sets.length);
   if (!a.entries.length) {
     if (await confirmBox('Keine Sätze abgehakt. Training verwerfen?', 'Verwerfen', true)) discardSession(true);
     return;
@@ -276,7 +295,7 @@ async function finishSession() {
   if (editOf) { a.id = editOf; const idx = S.sessions.findIndex(s => s.id === editOf); if (idx >= 0) S.sessions[idx] = a; else S.sessions.push(a); }
   else S.sessions.push(a);
   S.sessions.sort((x, y) => x.start - y.start);
-  S.active = null; Timer.stop(); releaseAwake();
+  S.active = null; pendingEffort = null; Timer.stop(); releaseAwake();
   await save('sessions', 'active');
   render(true); window.scrollTo(0, 0);
   if (prs.length) openSheet(`<div class="center"><div class="trophy">🏆</div><h2>Neuer Rekord!</h2></div>${prs.map(p => `<div class="chip good">${esc(p)}</div>`).join('')}
@@ -437,7 +456,7 @@ function renderWeek() {
     const ds = ws + i * DAY; const on = sess.some(s => s.start >= ds && s.start < ds + DAY);
     return `<div class="day ${on ? 'on' : ''} ${ds === today.getTime() ? 'today' : ''}">${d}<b>${new Date(ds).getDate()}</b></div>`; }).join('')}</div>
     <div class="stats" style="margin-top:12px"><div class="stat"><b>${sess.length}</b><span>${sess.length === 1 ? 'Training' : 'Trainings'}</span></div>
-    <div class="stat"><b>${sess.reduce((a, s) => a + sessSetCount(s), 0)}</b><span>Sätze</span></div>
+    <div class="stat"><b>${sess.reduce((a, s) => a + sessHardCount(s), 0)}</b><span>harte Sätze</span></div>
     <div class="stat"><b>${fmtNum(Math.round(sess.reduce((a, s) => a + sessVolume(s), 0) / 100) / 10)} t</b><span>Volumen</span></div></div></div>`;
   h += `<div class="card"><h2>Beanspruchte Muskeln</h2>${bodySvg(m)}
     <div class="legend"><span><i style="background:${zone(0).c}"></i>0</span><span><i style="background:${zone(1).c}"></i>&lt;4</span><span><i style="background:${zone(4).c}"></i>4–${lo - 1}</span><span><i style="background:${zone(lo).c}"></i>${lo}–${hi}</span><span><i style="background:${zone(hi + 1).c}"></i>&gt;${hi}</span></div></div>`;
@@ -450,7 +469,7 @@ function renderWeek() {
   h += `</div>`;
   const max = Math.max(hi * 1.3, ...Object.values(m));
   h += `<div class="card"><div class="row between"><h2 style="margin:0">Sätze pro Muskel</h2><button class="link small" data-a="science">Ziel ${lo}–${hi} ⓘ</button></div>
-    <div class="small muted" style="margin:4px 0 8px">Sekundär beanspruchte Muskeln zählen als halber Satz.</div>
+    <div class="small muted" style="margin:4px 0 8px">Gezählt werden harte Sätze (🔥 Max und 💪 Ideal). Sekundär beanspruchte Muskeln zählen halb, 🌱 leichte Sätze gar nicht.${(() => { const ez = sess.reduce((a, s) => a + sessSetCount(s) - sessHardCount(s), 0); return ez ? ` Diese Woche: ${ez} leichte Sätze.` : ''; })()}</div>
     ${Object.entries(MUSCLES).map(([k, v]) => `<div class="bar-row"><span>${v}</span><div class="bar"><span class="band" style="left:${lo / max * 100}%;width:${(hi - lo) / max * 100}%"></span><div style="width:${Math.min(100, m[k] / max * 100)}%;background:${zone(m[k]).c}"></div></div><span style="text-align:right">${fmtNum(m[k])}</span></div>`).join('')}</div>`;
   h += `<div class="card"><h2>Trainings</h2>${sess.length ? sess.map(sessionRow).join('') : '<div class="muted small">Keine Trainings in dieser Woche.</div>'}</div>`;
   return h;
@@ -648,7 +667,7 @@ function renderMore() {
     <button class="btn danger block" style="margin-top:10px" data-a="wipe">Alle Daten löschen</button></div>
   <div class="small muted" style="text-align:center">Workout · Version ${APP_VERSION}</div>`;
 }
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 
 async function exportData() {
   const data = { app: 'workout', version: 2, exportedAt: new Date().toISOString(), exercises: S.exercises.filter(e => !e.builtin || e.hidden), templates: S.templates, sessions: S.sessions, body: S.body, settings: S.settings };
@@ -770,6 +789,7 @@ const actions = {
   'add-sample': d => addSample(+d.i),
   'quick-del-plan': d => deletePlanNow(d.id),
   'toggle-set': d => toggleSet(+d.i, +d.j),
+  'set-effort': d => chooseEffort(d.k),
   'add-set': d => { const en = S.active.entries[d.i]; en.sets.push({ w: null, r: null, done: false }); save('active'); render(); },
   'del-set': d => { const en = S.active.entries[d.i]; if (en.sets.length > 1) { en.sets.pop(); save('active'); render(); } },
   'add-ex': () => openPicker(id => { S.active.entries.push(newEntry(id)); save('active'); render(); setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50); }),
