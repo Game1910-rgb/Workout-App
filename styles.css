@@ -203,3 +203,7 @@ input[type=datetime-local],input[type=date]{color-scheme:dark;min-height:46px}
 .eff-max{background:rgba(255,95,109,.16);border-color:rgba(255,95,109,.4)}
 .eff-ideal{background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.4)}
 .eff-easy{background:rgba(96,165,250,.14);border-color:rgba(96,165,250,.35)}
+.load-warn{margin-top:10px;background:rgba(255,107,107,.14);border:1px solid rgba(255,107,107,.4);border-radius:14px;padding:9px 11px;font-size:13.5px;color:#ffd0d0}
+.tag.warn-tag{background:rgba(255,181,71,.22);color:#ffd79a}
+.bar-row.tap:active{opacity:.6}
+.bar-row.load-row{grid-template-columns:112px 1fr 58px}.bar-row.load-row span:last-child{white-space:nowrap}

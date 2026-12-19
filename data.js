@@ -94,6 +94,7 @@ const DEFAULT_EXERCISES = [
 const DEFAULT_SETTINGS = {
   targetMin: 10,         // Ziel-Bereich: Sätze pro Muskelgruppe und Woche (Studienlage: ca. 10–20)
   targetMax: 20,
+  easyWeight: 0.25,      // so viel zählt ein leichter Satz fürs Muskelvolumen
   defaultRest: 90,       // Sekunden
   sound: true,
   weekStartsMonday: true,
@@ -113,3 +114,39 @@ const SAMPLE_PLANS = [
 
 // Übungen, die standardmäßig pro Seite (einarmig/einbeinig) erfasst werden
 const UNI = new Set(['rudern_kh', 'bulgarian', 'pistol_squat', 'shrimp_squat', 'archer_pushups', 'bw_wadenheben', 'ausfallschritte']);
+
+// Gelenke/Sehnen für die Belastungs-Übersicht
+const JOINTS = { schulter: 'Schulter', ellbogen: 'Ellbogen', handgelenk: 'Handgelenk', knie: 'Knie', huefte: 'Hüfte & unterer Rücken' };
+// Welche Gelenke ein Muskel mitbelastet (für Übungen ohne eigene Angabe, z. B. eigene Übungen)
+const MUSCLE_JOINTS = {
+  brust: ['schulter', 'ellbogen'], schultern: ['schulter'], trizeps: ['ellbogen'], bizeps: ['ellbogen'], unterarme: ['handgelenk', 'ellbogen'],
+  lat: ['schulter', 'ellbogen'], oberer_ruecken: ['schulter'], unterer_ruecken: ['huefte'], bauch: [], quadrizeps: ['knie'],
+  beinbeuger: ['knie', 'huefte'], gesaess: ['huefte'], waden: [],
+};
+// Übungen mit besonders hoher Sehnen-/Gelenkbelastung (Faktor > 1). Gerade-Arm-Skills belasten v. a. Bizepssehne/Ellbogen.
+const JOINT_OVERRIDE = {
+  planche_lean: { schulter: 1.5, ellbogen: 1.5, handgelenk: 1.5 },
+  tuck_planche: { schulter: 1.5, ellbogen: 1.5, handgelenk: 1.5 },
+  pseudo_planche_pu: { schulter: 1.3, ellbogen: 1.3, handgelenk: 1.4 },
+  front_lever: { schulter: 1.3, ellbogen: 1.5 },
+  front_lever_raises: { schulter: 1.3, ellbogen: 1.5 },
+  back_lever: { schulter: 1.5, ellbogen: 1.6 },
+  skin_the_cat: { schulter: 1.5, ellbogen: 1.3 },
+  muscle_up: { schulter: 1.4, ellbogen: 1.4, handgelenk: 1.2 },
+  handstand: { schulter: 1, handgelenk: 1.3 },
+  hspu: { schulter: 1.3, ellbogen: 1, handgelenk: 1.3 },
+  ring_dips: { schulter: 1.4, ellbogen: 1.1 },
+  dips: { schulter: 1.2, ellbogen: 1 },
+  l_sit: { handgelenk: 1, ellbogen: 0.6, huefte: 0.5 },
+  kreuzheben: { huefte: 1.4, knie: 0.7, handgelenk: 0.5 },
+  kniebeuge: { knie: 1.2, huefte: 1.2 },
+  rum_kreuzheben: { huefte: 1.3, knie: 0.5 },
+  pistol_squat: { knie: 1.4, huefte: 0.8 },
+  shrimp_squat: { knie: 1.3, huefte: 0.6 },
+  nordic_curl: { knie: 1.4, huefte: 0.5 },
+  bankdruecken: { schulter: 1.1, ellbogen: 1, handgelenk: 0.5 },
+  military_press: { schulter: 1.2, ellbogen: 1, handgelenk: 0.5 },
+  french_press: { ellbogen: 1.3 },
+  lh_curls: { ellbogen: 1.1, handgelenk: 0.6 },
+};
+const STRAIGHT_ARM = new Set(['planche_lean', 'tuck_planche', 'front_lever', 'front_lever_raises', 'back_lever', 'skin_the_cat', 'pseudo_planche_pu']);

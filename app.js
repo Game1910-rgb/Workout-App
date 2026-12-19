@@ -17,9 +17,13 @@ const e1rm = (w, r) => (!w || !r) ? 0 : (r === 1 ? w : w * (1 + r / 30));
 const EFFORT = {
   max: { label: 'Max', sub: '0 im Tank', icon: '🔥', cls: 'max' },
   ideal: { label: 'Ideal', sub: '1–3 im Tank', icon: '💪', cls: 'ideal' },
-  easy: { label: 'Leicht', sub: 'zählt nicht', icon: '🌱', cls: 'easy' },
+  easy: { label: 'Leicht', sub: 'Skill/Technik', icon: '🌱', cls: 'easy' },
 };
 const isHard = st => st.rir !== 'easy';
+// Gewicht eines Satzes fürs Muskelvolumen (leichte Sätze zählen anteilig, Einstellung unter "Mehr")
+const volW = st => st.rir === 'easy' ? (S.settings.easyWeight ?? 0.25) : 1;
+// Gewicht eines Satzes für die Sehnen-/Gelenkbelastung: jeder Satz belastet, Max-Sätze etwas mehr
+const loadW = st => st.rir === 'easy' ? 0.5 : st.rir === 'max' ? 1.25 : 1;
 let pendingEffort = null;
 const ICON = {
   train: '<svg viewBox="0 0 24 24"><path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11"/></svg>',
@@ -139,7 +143,7 @@ function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); const wd 
 function muscleSets(sessions) {
   const m = {}; Object.keys(MUSCLES).forEach(k => m[k] = 0);
   for (const s of sessions) for (const en of s.entries) {
-    const e = ex(en.exId), n = en.sets.filter(isHard).length;
+    const e = ex(en.exId), n = en.sets.reduce((a, st) => a + volW(st), 0);
     e.primary.forEach(k => { if (k in m) m[k] += n; });
     e.secondary.forEach(k => { if (k in m) m[k] += n * 0.5; });
   }
@@ -148,6 +152,91 @@ function muscleSets(sessions) {
 function sessVolume(s) { let v = 0; for (const en of s.entries) if (ex(en.exId).type !== 't') for (const st of en.sets) v += setVol(st); return v; }
 function sessSetCount(s) { return s.entries.reduce((a, en) => a + en.sets.length, 0); }
 function sessHardCount(s) { return s.entries.reduce((a, en) => a + en.sets.filter(isHard).length, 0); }
+
+/* ---------- Belastung Sehnen & Gelenke ---------- */
+function jointFactors(e) {
+  if (JOINT_OVERRIDE[e.id]) return JOINT_OVERRIDE[e.id];
+  const f = {};
+  e.primary.forEach(m => (MUSCLE_JOINTS[m] || []).forEach(j => f[j] = Math.max(f[j] || 0, 1)));
+  e.secondary.forEach(m => (MUSCLE_JOINTS[m] || []).forEach(j => f[j] = Math.max(f[j] || 0, 0.5)));
+  return f;
+}
+function jointLoad(sessions, from, to, byEx) {
+  const l = {}; Object.keys(JOINTS).forEach(k => l[k] = 0);
+  for (const s of sessions) if (s.start >= from && s.start < to) for (const en of s.entries) {
+    const f = jointFactors(ex(en.exId));
+    const sets = en.sets.filter(st => st.done !== false);
+    const w = sets.reduce((a, st) => a + loadW(st), 0);
+    for (const j in f) { l[j] += f[j] * w; if (byEx && f[j] * w) { (byEx[j] = byEx[j] || {})[en.exId] = (byEx[j][en.exId] || 0) + f[j] * w; } }
+  }
+  return l;
+}
+// Vergleich letzte 7 Tage mit dem Schnitt der 4 Wochen davor (Acute:Chronic-Verhältnis)
+function jointStatus(includeActive) {
+  const now = Date.now(), all = S.sessions.slice();
+  if (includeActive && S.active && !S.active.editOf) all.push({ start: Math.min(S.active.start, now - 1), entries: S.active.entries.map(en => ({ exId: en.exId, sets: en.sets.filter(x => x.done) })) });
+  const acute = jointLoad(all, now - 7 * DAY, now + 1);
+  const weeks = [1, 2, 3, 4].map(k => jointLoad(all, now - (k + 1) * 7 * DAY, now - k * 7 * DAY));
+  const activeWeeks = weeks.filter(w => Object.values(w).some(v => v > 0)).length;
+  const out = {};
+  for (const j in JOINTS) {
+    const chronic = weeks.reduce((a, w) => a + w[j], 0) / 4;
+    out[j] = { acute: acute[j], chronic, ratio: chronic > 0 ? acute[j] / chronic : (acute[j] > 0 ? Infinity : 0) };
+  }
+  return { joints: out, enoughData: activeWeeks >= 2 };
+}
+function loadZone(r) {
+  if (r === Infinity) return { c: '#ff6b6b', t: 'neu' };
+  if (r < 0.8) return { c: '#60a5fa', t: 'weniger' };
+  if (r <= 1.3) return { c: '#34d399', t: 'normal' };
+  if (r <= 1.5) return { c: '#ffb547', t: 'deutlich mehr' };
+  return { c: '#ff6b6b', t: 'Spitze' };
+}
+function loadWarnings(includeActive) {
+  const st = jointStatus(includeActive); if (!st.enoughData) return [];
+  return Object.entries(st.joints).filter(([, v]) => v.ratio > 1.3 && v.acute >= 4).map(([j, v]) => ({ j, v }));
+}
+function renderLoadCard() {
+  const st = jointStatus(false);
+  let h = `<div class="card"><div class="row between"><h2 style="margin:0">Belastung Sehnen & Gelenke</h2><button class="link small" data-a="load-info">Wie? ⓘ</button></div>
+    <div class="small muted" style="margin:4px 0 8px">Letzte 7 Tage im Vergleich zu deinem Schnitt der 4 Wochen davor. Jeder Satz zählt, auch leichte Skill-Sätze, Gym und Calisthenics zusammen.</div>`;
+  if (!st.enoughData) return h + `<div class="small muted">Noch zu wenig Verlauf. Nach etwa 2 Wochen Training siehst du hier, ob die Belastung pro Gelenk sprunghaft steigt.</div></div>`;
+  h += Object.entries(JOINTS).map(([j, name]) => {
+    const v = st.joints[j], z = loadZone(v.ratio);
+    const pct = v.ratio === Infinity ? 'neu' : `${v.ratio >= 1 ? '+' : ''}${Math.round((v.ratio - 1) * 100)} %`;
+    const w = v.ratio === Infinity ? 100 : Math.min(100, v.ratio / 2 * 100);
+    return `<div class="bar-row load-row tap" data-a="load-detail" data-j="${j}"><span>${name}</span><div class="bar"><span class="band" style="left:40%;width:25%"></span><div style="width:${w}%;background:${z.c}"></div></div><span style="text-align:right;font-size:12.5px;color:${z.c}">${v.acute || v.chronic ? pct : '–'}</span></div>`;
+  }).join('');
+  h += `<div class="legend"><span><i style="background:#60a5fa"></i>weniger</span><span><i style="background:#34d399"></i>normal (bis +30 %)</span><span><i style="background:#ffb547"></i>+30–50 %</span><span><i style="background:#ff6b6b"></i>über +50 %</span></div></div>`;
+  return h;
+}
+function showLoadDetail(j) {
+  const now = Date.now(), byA = {}, byC = {};
+  jointLoad(S.sessions, now - 7 * DAY, now + 1, byA);
+  jointLoad(S.sessions, now - 35 * DAY, now - 7 * DAY, byC);
+  const a = byA[j] || {}, c = byC[j] || {};
+  const ids = [...new Set([...Object.keys(a), ...Object.keys(c)])].sort((x, y) => (a[y] || 0) - (a[x] || 0));
+  openSheet(`<div class="sheet-head"><h2>${JOINTS[j]}</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    <div class="small muted" style="margin-bottom:8px">Belastungspunkte pro Übung: letzte 7 Tage vs. Wochenschnitt der 4 Wochen davor.</div>
+    ${ids.length ? ids.map(id => `<div class="list-item"><div class="grow">${esc(ex(id).name)}${STRAIGHT_ARM.has(id) ? ' <span class="tag">gerader Arm</span>' : ''}</div><b>${fmtNum(a[id] || 0)}</b><span class="small muted" style="width:70px;text-align:right">Ø ${fmtNum((c[id] || 0) / 4)}</span></div>`).join('') : '<div class="muted small">Keine Belastung in den letzten 5 Wochen.</div>'}`);
+}
+function showLoadInfo() {
+  openSheet(`<div class="sheet-head"><h2>Skills, Volumen und Belastung</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    <div class="prose">
+    <p><b>Das Problem:</b> Leichte Skill-Sätze (z. B. kurze Front-Lever-Holds) bringen wenig Muskelreiz, belasten aber Sehnen und Gelenke trotzdem. Die passen sich deutlich langsamer an als Muskeln. Wer Gym und Skills einfach addiert, unterschätzt schnell die Gesamtlast, vor allem am Ellbogen.</p>
+    <p><b>Darum zählt die App zwei Dinge getrennt:</b></p>
+    <ul>
+      <li><b>Muskelvolumen</b> (Wochenbalken): Max und Ideal zählen voll, leichte Sätze nur anteilig (gerade ${fmtNum(S.settings.easyWeight ?? 0.25)} Satz, einstellbar unter <b>Mehr</b>). Grund: Muskelwachstum ist umso größer, je näher ein Satz am Versagen endet.</li>
+      <li><b>Sehnen- & Gelenkbelastung</b>: Hier zählt <b>jeder</b> Satz (leicht 0,5, ideal 1, max 1,25), multipliziert mit einem Faktor pro Übung und Gelenk. Gerade-Arm-Skills wie Planche, Front und Back Lever haben am Ellbogen einen höheren Faktor (bis 1,6), weil sie die Bizepssehne stark belasten. Gym und Calisthenics laufen dabei in dieselbe Rechnung.</li>
+    </ul>
+    <p><b>Die Warnung:</b> Die App vergleicht die letzten 7 Tage mit deinem Schnitt der 4 Wochen davor. Bis etwa +30 % ist das eine normale Steigerung. Ab +30 % wird es gelb, ab +50 % rot. Dann solltest du die Last nicht weiter erhöhen und z. B. Skill-Sätze kürzen oder Gym-Sätze für dasselbe Gelenk streichen. Während eines Trainings warnt die App oben, wenn ein Gelenk schon im roten Bereich ist.</p>
+    <p class="small muted"><b>Ehrlich gesagt:</b> Die Faktoren sind Schätzungen. Die 7-Tage-zu-4-Wochen-Regel (Acute:Chronic Workload Ratio) stammt aus dem Teamsport und ist wissenschaftlich umstritten. Sie ist ein Frühwarnsystem für Sprünge in der Belastung, keine Garantie. Schmerz geht immer vor die App.</p>
+    <p class="small"><b>Quellen</b><br>
+    <a href="https://rke.abertay.ac.uk/en/publications/exploring-the-dose-response-relationship-between-estimated-resist/" target="_blank" rel="noopener">Robinson et al. 2024, Sports Med: Nähe zum Versagen und Muskelwachstum</a><br>
+    <a href="https://www.frontiersin.org/articles/10.3389/fphys.2017.00987" target="_blank" rel="noopener">Mersmann et al. 2017, Front Physiol: Sehnen passen sich langsamer an als Muskeln</a><br>
+    <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8138569" target="_blank" rel="noopener">Zouhal et al. 2021, Front Physiol: Acute:Chronic Workload Ratio und Kritik</a><br>
+    <a href="https://gmb.io/steven-low/" target="_blank" rel="noopener">Steven Low (Overcoming Gravity): Sehnen langsam aufbauen, Volumen nur jedes zweite Training steigern</a></p></div>`);
+}
 function sideLabel(e, w, r) {
   if (e.type === 't') return `${fmtNum(r)} s`;
   if (e.type === 'bw') return w ? `+${fmtNum(w)}×${fmtNum(r)}` : `${fmtNum(r)} Wdh`;
@@ -207,6 +296,7 @@ function renderLogger() {
   const fixedTime = a.editOf || a.past;
   setTitle(a.editOf ? 'Bearbeiten' : a.past ? 'Nachtragen' : 'Training', fixedTime ? '' : `<span class="clock" id="clock"></span>`);
   let h = `<div class="card"><input type="text" class="title-input" data-f="sname" value="${esc(a.name)}" aria-label="Name">
+    ${!fixedTime ? (() => { const w = loadWarnings(true).filter(x => x.v.ratio > 1.5); return w.length ? `<div class="load-warn" data-a="load-info">⚠️ <b>${w.map(x => JOINTS[x.j]).join(', ')}</b>: in den letzten 7 Tagen ${w.map(x => x.v.ratio === Infinity ? 'neu belastet' : '+' + Math.round((x.v.ratio - 1) * 100) + ' %').join(' / ')} gegenüber deinem Schnitt. Heute lieber nicht weiter steigern.</div>` : ''; })() : ''}
     ${fixedTime ? `<div class="row" style="margin-top:6px"><div class="grow"><label style="margin-top:0">Datum & Uhrzeit</label><input type="datetime-local" data-f="sstart" value="${toLocalInput(a.start)}" max="${toLocalInput(Date.now())}"></div>
       <div style="width:96px"><label style="margin-top:0">Dauer (min)</label><input type="text" inputmode="numeric" data-f="sdur" value="${a.dur ?? Math.round(((a.end || a.start) - a.start) / 60000)}"></div></div>` : ''}</div>`;
   a.entries.forEach((en, i) => {
@@ -339,7 +429,7 @@ function renderPickList() {
     .sort((a, b) => a.name.localeCompare(b.name, 'de'));
   const typ = { bw: 'Körpergewicht', t: 'Halten' };
   $('#pick-list').innerHTML = list.map(e => `<div class="list-item tap" data-a="pick" data-id="${e.id}"><div class="grow"><b>${esc(e.name)}</b>
-    <div class="small muted">${e.primary.map(m => MUSCLES[m]).join(', ')}${e.secondary.length ? ' · ' + e.secondary.map(m => MUSCLES[m]).join(', ') : ''}${typ[e.type] ? ` · <span class="tag">${typ[e.type]}</span>` : ''}</div></div><span class="plus">＋</span></div>`).join('') || '<div class="empty">Nichts gefunden</div>';
+    <div class="small muted">${e.primary.map(m => MUSCLES[m]).join(', ')}${e.secondary.length ? ' · ' + e.secondary.map(m => MUSCLES[m]).join(', ') : ''}${typ[e.type] ? ` · <span class="tag">${typ[e.type]}</span>` : ''}${STRAIGHT_ARM.has(e.id) ? ' <span class="tag warn-tag">gerader Arm</span>' : ''}</div></div><span class="plus">＋</span></div>`).join('') || '<div class="empty">Nichts gefunden</div>';
 }
 
 /* ---------- Übung anlegen/bearbeiten ---------- */
@@ -469,8 +559,9 @@ function renderWeek() {
   h += `</div>`;
   const max = Math.max(hi * 1.3, ...Object.values(m));
   h += `<div class="card"><div class="row between"><h2 style="margin:0">Sätze pro Muskel</h2><button class="link small" data-a="science">Ziel ${lo}–${hi} ⓘ</button></div>
-    <div class="small muted" style="margin:4px 0 8px">Gezählt werden harte Sätze (🔥 Max und 💪 Ideal). Sekundär beanspruchte Muskeln zählen halb, 🌱 leichte Sätze gar nicht.${(() => { const ez = sess.reduce((a, s) => a + sessSetCount(s) - sessHardCount(s), 0); return ez ? ` Diese Woche: ${ez} leichte Sätze.` : ''; })()}</div>
+    <div class="small muted" style="margin:4px 0 8px">🔥 Max und 💪 Ideal zählen voll, 🌱 leichte Sätze ${fmtNum(S.settings.easyWeight ?? 0.25)}. Sekundär beanspruchte Muskeln zählen jeweils halb.${(() => { const ez = sess.reduce((a, s) => a + sessSetCount(s) - sessHardCount(s), 0); return ez ? ` Diese Woche: ${ez} leichte Sätze.` : ''; })()}</div>
     ${Object.entries(MUSCLES).map(([k, v]) => `<div class="bar-row"><span>${v}</span><div class="bar"><span class="band" style="left:${lo / max * 100}%;width:${(hi - lo) / max * 100}%"></span><div style="width:${Math.min(100, m[k] / max * 100)}%;background:${zone(m[k]).c}"></div></div><span style="text-align:right">${fmtNum(m[k])}</span></div>`).join('')}</div>`;
+  if (isCur) h += renderLoadCard();
   h += `<div class="card"><h2>Trainings</h2>${sess.length ? sess.map(sessionRow).join('') : '<div class="muted small">Keine Trainings in dieser Woche.</div>'}</div>`;
   return h;
 }
@@ -652,6 +743,8 @@ function renderMore() {
     <label>Zielbereich: Sätze pro Muskelgruppe und Woche</label>
     <div class="row"><input type="text" inputmode="numeric" data-f="set-targetMin" value="${st.targetMin}"><span class="muted">bis</span><input type="text" inputmode="numeric" data-f="set-targetMax" value="${st.targetMax}"></div>
     <button class="link small" data-a="science">Warum ${st.targetMin}–${st.targetMax}? Studienlage ansehen</button>
+    <label>Leichte Sätze (🌱) zählen fürs Muskelvolumen als</label>
+    <div class="seg">${[[0, 'nichts'], [0.25, '¼ Satz'], [0.5, '½ Satz']].map(([v, l]) => `<button class="${(st.easyWeight ?? 0.25) === v ? 'on' : ''}" data-a="easy-w" data-v="${v}">${l}</button>`).join('')}</div>
     <label>Standard-Satzpause (Sekunden)</label><input type="text" inputmode="numeric" data-f="set-defaultRest" value="${st.defaultRest}">
     <div class="list-item"><div class="grow">Ton am Ende der Pause</div><button class="switch ${st.sound ? 'on' : ''}" data-a="toggle-sound"><i></i></button></div>
     <div class="list-item"><div class="grow">Display während Training anlassen</div><button class="switch ${st.keepAwake !== false ? 'on' : ''}" data-a="toggle-awake"><i></i></button></div></div>
@@ -667,7 +760,7 @@ function renderMore() {
     <button class="btn danger block" style="margin-top:10px" data-a="wipe">Alle Daten löschen</button></div>
   <div class="small muted" style="text-align:center">Workout · Version ${APP_VERSION}</div>`;
 }
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 async function exportData() {
   const data = { app: 'workout', version: 2, exportedAt: new Date().toISOString(), exercises: S.exercises.filter(e => !e.builtin || e.hidden), templates: S.templates, sessions: S.sessions, body: S.body, settings: S.settings };
@@ -840,6 +933,9 @@ const actions = {
   'pl-remove': () => { const id = editTpl.id; closeSheet(); deletePlanNow(id); },
   'wk': d => { S.weekOffset = Math.min(0, S.weekOffset + +d.d); render(true); },
   'science': showScience,
+  'load-info': showLoadInfo,
+  'load-detail': d => showLoadDetail(d.j),
+  'easy-w': d => { S.settings.easyWeight = +d.v; save('settings'); render(); },
   'metric': d => { S.progMetric = d.m; render(); },
   'show-session': d => showSession(d.id),
   'add-weight': openWeightSheet,
