@@ -1,7 +1,7 @@
 {
   "name": "Workout Tracker",
   "short_name": "Workout",
-  "lang": "de",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

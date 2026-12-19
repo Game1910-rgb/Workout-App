@@ -1,6 +1,6 @@
 # Workout Tracker (PWA)
 
-Persönliche Trainings-App fürs iPhone. Läuft im Browser, wird über „Zum Home-Bildschirm" wie eine App installiert und funktioniert offline.
+Personal workout app for iPhone (UI in English). Läuft im Browser, wird über „Zum Home-Bildschirm" wie eine App installiert und funktioniert offline.
 
 **Funktionen:** Trainingspläne erstellen, Trainings mit Gewicht und Wiederholungen tracken, Satzpausen-Timer, Wochenansicht mit Muskel-Übersicht (was trainiert wurde, was fehlt), Fortschritt pro Übung (geschätztes 1RM, Max. Gewicht, Volumen), Rekorde, Backup als JSON.
 
