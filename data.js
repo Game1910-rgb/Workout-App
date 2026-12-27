@@ -1,18 +1,49 @@
 // Muskelgruppen und Standard-Übungen
 const MUSCLES = {
   brust: 'Chest',
-  schultern: 'Shoulders',
+  schulter_vorn: 'Front delts',
+  schulter_seite: 'Side delts',
+  schulter_hinten: 'Rear delts',
   trizeps: 'Triceps',
   bizeps: 'Biceps',
   unterarme: 'Forearms',
   lat: 'Lats',
   oberer_ruecken: 'Upper back',
+  nacken: 'Traps',
   unterer_ruecken: 'Lower back',
   bauch: 'Abs',
+  schraege_bauch: 'Obliques',
   quadrizeps: 'Quads',
   beinbeuger: 'Hamstrings',
   gesaess: 'Glutes',
+  abduktoren: 'Side glutes',
+  adduktoren: 'Adductors',
   waden: 'Calves',
+};
+
+// Wochenziel je Muskel: [min, max, Begründung], gezählt wie in der App (indirekte Sätze = 0,5).
+// Studien belegen vor allem den allgemeinen Bereich 10–20; die Unterschiede zwischen den Muskeln sind
+// überwiegend Coaching-Erfahrung (RP Strength). Eigene Werte liegen in settings.targets und haben Vorrang.
+const MUSCLE_TARGETS = {
+  brust: [10, 20, 'General range from the research.'],
+  schulter_vorn: [6, 12, 'Every press already trains them hard. Most people need little or no direct work.'],
+  schulter_seite: [8, 20, 'Hardly trained by bench press or rows and usually recover fast, so they can take a lot of direct work.'],
+  schulter_hinten: [8, 16, 'Rows already help. A few direct sets on top are usually enough.'],
+  trizeps: [10, 20, 'One of the few muscles where studies showed a benefit from higher volume. Presses count as half a set.'],
+  bizeps: [8, 16, 'In a study with trained men, 9 weekly sets were enough for growth, and 18 or 27 were not clearly better.'],
+  unterarme: [4, 12, 'Gripping during pulls does part of the work. Little direct research.'],
+  lat: [10, 20, 'Large muscle, tolerates a lot of volume. Most back exercises count for lats and upper back at once.'],
+  oberer_ruecken: [10, 20, 'Large muscle area, tolerates a lot of volume. Most back exercises count for lats and upper back at once.'],
+  nacken: [4, 12, 'Upper traps also work during deadlifts and overhead work. Little direct research.'],
+  unterer_ruecken: [4, 10, 'Also works during squats, deadlifts and rows and tires easily. Estimate, little direct research.'],
+  bauch: [6, 16, 'Also work as a stabilizer in many exercises. Little direct research.'],
+  schraege_bauch: [4, 12, 'Also work as a stabilizer. Estimate, little direct research.'],
+  quadrizeps: [10, 20, 'General range from the research. Going above 20 showed no clear extra benefit on average.'],
+  beinbeuger: [8, 16, 'Heavy hip hinges are very fatiguing, so a bit less than quads is usually enough.'],
+  gesaess: [8, 16, 'Squats, lunges and deadlifts already train them heavily.'],
+  abduktoren: [4, 12, 'Single-leg exercises do part of the work. Estimate, little direct research.'],
+  adduktoren: [4, 12, 'Squats already make them grow. Estimate for the exact range.'],
+  waden: [8, 16, 'Barely trained by other exercises, so they need direct sets.'],
 };
 
 // p = primär (zählt 1 Satz), s = sekundär (zählt 0,5 Satz)
@@ -20,28 +51,28 @@ const MUSCLES = {
 // Übungen, die zu Calisthenics gehören (Filter in der Auswahl)
 const CALI = new Set(['liegestuetz', 'dips', 'klimmzuege', 'beinheben', 'plank', 'chin_ups', 'australian_rows', 'scap_pullups', 'dead_hang', 'muscle_up', 'ring_dips',
   'diamond_pushups', 'archer_pushups', 'pseudo_planche_pu', 'pike_pushups', 'hspu', 'handstand', 'l_sit', 'hollow_hold', 'front_lever', 'front_lever_raises',
-  'back_lever', 'planche_lean', 'tuck_planche', 'pistol_squat', 'shrimp_squat', 'nordic_curl', 'dragon_flag', 'skin_the_cat', 'bw_wadenheben', 'hyperextensions', 'crunches', 'russian_twist', 'ausfallschritte', 'bulgarian']);
+  'back_lever', 'planche_lean', 'tuck_planche', 'pistol_squat', 'shrimp_squat', 'nordic_curl', 'dragon_flag', 'skin_the_cat', 'bw_wadenheben', 'hyperextensions', 'crunches', 'russian_twist', 'side_plank', 'ausfallschritte', 'bulgarian']);
 
 const DEFAULT_EXERCISES = [
-  ['bankdruecken', 'Bench Press (Barbell)', ['brust'], ['trizeps', 'schultern']],
-  ['schraegbank_kh', 'Incline Bench Press (Dumbbell)', ['brust', 'schultern'], ['trizeps']],
-  ['kh_bankdruecken', 'Bench Press (Dumbbell)', ['brust'], ['trizeps', 'schultern']],
-  ['butterfly', 'Chest Fly / Pec Deck', ['brust'], ['schultern']],
+  ['bankdruecken', 'Bench Press (Barbell)', ['brust'], ['trizeps', 'schulter_vorn']],
+  ['schraegbank_kh', 'Incline Bench Press (Dumbbell)', ['brust', 'schulter_vorn'], ['trizeps']],
+  ['kh_bankdruecken', 'Bench Press (Dumbbell)', ['brust'], ['trizeps', 'schulter_vorn']],
+  ['butterfly', 'Chest Fly / Pec Deck', ['brust'], ['schulter_vorn']],
   ['kabelzug_cross', 'Cable Crossover', ['brust'], []],
-  ['liegestuetz', 'Push-ups', ['brust'], ['trizeps', 'schultern', 'bauch'], 'bw'],
-  ['dips', 'Dips', ['brust', 'trizeps'], ['schultern'], 'bw'],
-  ['schulterdruecken', 'Shoulder Press (Dumbbell)', ['schultern'], ['trizeps']],
-  ['military_press', 'Overhead Press (Barbell)', ['schultern'], ['trizeps', 'oberer_ruecken']],
-  ['seitheben', 'Lateral Raise', ['schultern'], []],
-  ['face_pulls', 'Face Pulls', ['schultern', 'oberer_ruecken'], []],
-  ['reverse_fly', 'Reverse Fly', ['schultern', 'oberer_ruecken'], []],
+  ['liegestuetz', 'Push-ups', ['brust'], ['trizeps', 'schulter_vorn', 'bauch'], 'bw'],
+  ['dips', 'Dips', ['brust', 'trizeps'], ['schulter_vorn'], 'bw'],
+  ['schulterdruecken', 'Shoulder Press (Dumbbell)', ['schulter_vorn'], ['trizeps', 'schulter_seite']],
+  ['military_press', 'Overhead Press (Barbell)', ['schulter_vorn'], ['trizeps', 'schulter_seite', 'oberer_ruecken']],
+  ['seitheben', 'Lateral Raise', ['schulter_seite'], []],
+  ['face_pulls', 'Face Pulls', ['schulter_hinten', 'oberer_ruecken'], []],
+  ['reverse_fly', 'Reverse Fly', ['schulter_hinten', 'oberer_ruecken'], []],
   ['klimmzuege', 'Pull-ups', ['lat'], ['bizeps', 'oberer_ruecken', 'unterarme'], 'bw'],
   ['latzug', 'Lat Pulldown', ['lat'], ['bizeps', 'oberer_ruecken']],
-  ['rudern_lh', 'Bent-over Row (Barbell)', ['oberer_ruecken', 'lat'], ['bizeps', 'unterer_ruecken']],
-  ['rudern_kh', 'One-arm Row (Dumbbell)', ['lat', 'oberer_ruecken'], ['bizeps']],
-  ['kabelrudern', 'Seated Cable Row', ['oberer_ruecken', 'lat'], ['bizeps']],
-  ['shrugs', 'Shrugs', ['oberer_ruecken'], ['unterarme']],
-  ['kreuzheben', 'Deadlift', ['unterer_ruecken', 'gesaess', 'beinbeuger'], ['oberer_ruecken', 'quadrizeps', 'unterarme']],
+  ['rudern_lh', 'Bent-over Row (Barbell)', ['oberer_ruecken', 'lat'], ['bizeps', 'schulter_hinten', 'unterer_ruecken']],
+  ['rudern_kh', 'One-arm Row (Dumbbell)', ['lat', 'oberer_ruecken'], ['bizeps', 'schulter_hinten']],
+  ['kabelrudern', 'Seated Cable Row', ['oberer_ruecken', 'lat'], ['bizeps', 'schulter_hinten']],
+  ['shrugs', 'Shrugs', ['nacken'], ['unterarme']],
+  ['kreuzheben', 'Deadlift', ['unterer_ruecken', 'gesaess', 'beinbeuger'], ['oberer_ruecken', 'nacken', 'quadrizeps', 'unterarme']],
   ['rum_kreuzheben', 'Romanian Deadlift', ['beinbeuger', 'gesaess'], ['unterer_ruecken']],
   ['hyperextensions', 'Back Extensions', ['unterer_ruecken'], ['gesaess', 'beinbeuger'], 'bw'],
   ['bizepscurls', 'Biceps Curl (Dumbbell)', ['bizeps'], ['unterarme']],
@@ -50,50 +81,57 @@ const DEFAULT_EXERCISES = [
   ['trizepsdruecken', 'Triceps Pushdown (Cable)', ['trizeps'], []],
   ['french_press', 'Skull Crusher', ['trizeps'], []],
   ['overhead_trizeps', 'Overhead Triceps Extension', ['trizeps'], []],
-  ['kniebeuge', 'Back Squat (Barbell)', ['quadrizeps', 'gesaess'], ['unterer_ruecken', 'beinbeuger']],
-  ['beinpresse', 'Leg Press', ['quadrizeps', 'gesaess'], ['beinbeuger']],
-  ['ausfallschritte', 'Lunges', ['quadrizeps', 'gesaess'], ['beinbeuger']],
-  ['bulgarian', 'Bulgarian Split Squats', ['quadrizeps', 'gesaess'], ['beinbeuger']],
+  ['kniebeuge', 'Back Squat (Barbell)', ['quadrizeps', 'gesaess'], ['unterer_ruecken', 'beinbeuger', 'adduktoren']],
+  ['beinpresse', 'Leg Press', ['quadrizeps', 'gesaess'], ['beinbeuger', 'adduktoren']],
+  ['ausfallschritte', 'Lunges', ['quadrizeps', 'gesaess'], ['beinbeuger', 'adduktoren', 'abduktoren']],
+  ['bulgarian', 'Bulgarian Split Squats', ['quadrizeps', 'gesaess'], ['beinbeuger', 'adduktoren', 'abduktoren']],
   ['beinstrecker', 'Leg Extension', ['quadrizeps'], []],
   ['beinbeuger_m', 'Leg Curl (Machine)', ['beinbeuger'], ['waden']],
   ['hip_thrust', 'Hip Thrust', ['gesaess'], ['beinbeuger']],
   ['wadenheben', 'Calf Raise', ['waden'], []],
   ['crunches', 'Crunches', ['bauch'], [], 'bw'],
   ['beinheben', 'Hanging Leg Raise', ['bauch'], ['unterarme'], 'bw'],
-  ['plank', 'Plank', ['bauch'], ['schultern'], 't'],
-  ['russian_twist', 'Russian Twists', ['bauch'], [], 'bw'],
+  ['plank', 'Plank', ['bauch'], ['schulter_vorn'], 't'],
+  ['russian_twist', 'Russian Twists', ['schraege_bauch'], ['bauch'], 'bw'],
   ['kabel_crunch', 'Cable Crunch', ['bauch'], []],
+  ['frontheben', 'Front Raise', ['schulter_vorn'], []],
+  ['kabel_seitheben', 'Cable Lateral Raise', ['schulter_seite'], []],
+  ['rear_delt_kabel', 'Rear Delt Fly (Cable / Machine)', ['schulter_hinten'], ['oberer_ruecken']],
+  ['upright_row', 'Upright Row', ['schulter_seite', 'nacken'], ['bizeps']],
+  ['wrist_curl', 'Wrist Curl', ['unterarme'], []],
+  ['side_plank', 'Side Plank', ['schraege_bauch'], ['abduktoren'], 't'],
+  ['woodchop', 'Cable Woodchop', ['schraege_bauch'], ['bauch']],
+  ['adduktion', 'Hip Adduction (Machine)', ['adduktoren'], []],
+  ['abduktion', 'Hip Abduction (Machine)', ['abduktoren'], []],
   // Calisthenics
   ['chin_ups', 'Chin-ups', ['bizeps', 'lat'], ['oberer_ruecken', 'unterarme'], 'bw'],
-  ['australian_rows', 'Australian Rows / Ring Rows', ['oberer_ruecken', 'lat'], ['bizeps'], 'bw'],
+  ['australian_rows', 'Australian Rows / Ring Rows', ['oberer_ruecken', 'lat'], ['bizeps', 'schulter_hinten'], 'bw'],
   ['scap_pullups', 'Scapula Pull-ups', ['oberer_ruecken', 'lat'], [], 'bw'],
-  ['dead_hang', 'Dead Hang', ['unterarme'], ['lat', 'schultern'], 't'],
-  ['muscle_up', 'Muscle-up', ['lat', 'brust', 'trizeps'], ['schultern', 'bizeps', 'bauch'], 'bw'],
-  ['ring_dips', 'Ring Dips', ['brust', 'trizeps'], ['schultern'], 'bw'],
-  ['diamond_pushups', 'Diamond Push-ups', ['trizeps', 'brust'], ['schultern'], 'bw'],
-  ['archer_pushups', 'Archer Push-ups', ['brust'], ['trizeps', 'schultern'], 'bw'],
-  ['pseudo_planche_pu', 'Pseudo Planche Push-ups', ['schultern', 'brust'], ['trizeps', 'bizeps', 'unterarme'], 'bw'],
-  ['pike_pushups', 'Pike Push-ups', ['schultern'], ['trizeps'], 'bw'],
-  ['hspu', 'Handstand Push-ups', ['schultern', 'trizeps'], ['oberer_ruecken'], 'bw'],
-  ['handstand', 'Handstand Hold', ['schultern'], ['bauch', 'unterarme', 'trizeps'], 't'],
+  ['dead_hang', 'Dead Hang', ['unterarme'], ['lat'], 't'],
+  ['muscle_up', 'Muscle-up', ['lat', 'brust', 'trizeps'], ['schulter_vorn', 'bizeps', 'bauch'], 'bw'],
+  ['ring_dips', 'Ring Dips', ['brust', 'trizeps'], ['schulter_vorn'], 'bw'],
+  ['diamond_pushups', 'Diamond Push-ups', ['trizeps', 'brust'], ['schulter_vorn'], 'bw'],
+  ['archer_pushups', 'Archer Push-ups', ['brust'], ['trizeps', 'schulter_vorn'], 'bw'],
+  ['pseudo_planche_pu', 'Pseudo Planche Push-ups', ['schulter_vorn', 'brust'], ['trizeps', 'bizeps', 'unterarme'], 'bw'],
+  ['pike_pushups', 'Pike Push-ups', ['schulter_vorn'], ['trizeps', 'schulter_seite'], 'bw'],
+  ['hspu', 'Handstand Push-ups', ['schulter_vorn', 'trizeps'], ['schulter_seite', 'oberer_ruecken'], 'bw'],
+  ['handstand', 'Handstand Hold', ['schulter_vorn'], ['schulter_seite', 'nacken', 'bauch', 'unterarme', 'trizeps'], 't'],
   ['l_sit', 'L-Sit', ['bauch'], ['trizeps', 'quadrizeps'], 't'],
   ['hollow_hold', 'Hollow Body Hold', ['bauch'], [], 't'],
   ['front_lever', 'Front Lever Hold', ['lat', 'bauch'], ['oberer_ruecken', 'unterarme'], 't'],
   ['front_lever_raises', 'Front Lever Raises', ['lat', 'bauch'], ['oberer_ruecken'], 'bw'],
-  ['back_lever', 'Back Lever Hold', ['lat', 'brust'], ['bizeps', 'schultern'], 't'],
-  ['planche_lean', 'Planche Lean', ['schultern'], ['brust', 'bizeps', 'unterarme'], 't'],
-  ['tuck_planche', 'Tuck Planche', ['schultern'], ['trizeps', 'brust', 'bauch'], 't'],
-  ['pistol_squat', 'Pistol Squats', ['quadrizeps', 'gesaess'], ['waden'], 'bw'],
-  ['shrimp_squat', 'Shrimp Squats', ['quadrizeps', 'gesaess'], [], 'bw'],
+  ['back_lever', 'Back Lever Hold', ['lat', 'brust'], ['bizeps', 'schulter_vorn'], 't'],
+  ['planche_lean', 'Planche Lean', ['schulter_vorn'], ['brust', 'bizeps', 'unterarme'], 't'],
+  ['tuck_planche', 'Tuck Planche', ['schulter_vorn'], ['trizeps', 'brust', 'bauch'], 't'],
+  ['pistol_squat', 'Pistol Squats', ['quadrizeps', 'gesaess'], ['waden', 'adduktoren', 'abduktoren'], 'bw'],
+  ['shrimp_squat', 'Shrimp Squats', ['quadrizeps', 'gesaess'], ['adduktoren', 'abduktoren'], 'bw'],
   ['nordic_curl', 'Nordic Curls', ['beinbeuger'], ['waden'], 'bw'],
   ['dragon_flag', 'Dragon Flag', ['bauch'], ['lat'], 'bw'],
-  ['skin_the_cat', 'Skin the Cat', ['lat', 'schultern'], ['bizeps', 'bauch'], 'bw'],
+  ['skin_the_cat', 'Skin the Cat', ['lat', 'schulter_vorn'], ['bizeps', 'bauch'], 'bw'],
   ['bw_wadenheben', 'Single-leg Calf Raise', ['waden'], [], 'bw'],
 ].map(([id, name, p, s, type]) => ({ id, name, primary: p, secondary: s, type: type || 'w', builtin: true, cali: CALI.has(id) }));
 
 const DEFAULT_SETTINGS = {
-  targetMin: 10,         // Ziel-Bereich: Sätze pro Muskelgruppe und Woche (Studienlage: ca. 10–20)
-  targetMax: 20,
   easyWeight: 0.25,      // so viel zählt ein leichter Satz fürs Muskelvolumen
   defaultRest: 90,       // Sekunden
   sound: true,
@@ -113,15 +151,15 @@ const SAMPLE_PLANS = [
 ];
 
 // Übungen, die standardmäßig pro Seite (einarmig/einbeinig) erfasst werden
-const UNI = new Set(['rudern_kh', 'bulgarian', 'pistol_squat', 'shrimp_squat', 'archer_pushups', 'bw_wadenheben', 'ausfallschritte']);
+const UNI = new Set(['rudern_kh', 'bulgarian', 'pistol_squat', 'shrimp_squat', 'archer_pushups', 'bw_wadenheben', 'ausfallschritte', 'kabel_seitheben', 'side_plank', 'woodchop']);
 
 // Gelenke/Sehnen für die Belastungs-Übersicht
 const JOINTS = { schulter: 'Shoulder', ellbogen: 'Elbow', handgelenk: 'Wrist', knie: 'Knee', huefte: 'Hip & lower back' };
 // Welche Gelenke ein Muskel mitbelastet (für Übungen ohne eigene Angabe, z. B. eigene Übungen)
 const MUSCLE_JOINTS = {
-  brust: ['schulter', 'ellbogen'], schultern: ['schulter'], trizeps: ['ellbogen'], bizeps: ['ellbogen'], unterarme: ['handgelenk', 'ellbogen'],
-  lat: ['schulter', 'ellbogen'], oberer_ruecken: ['schulter'], unterer_ruecken: ['huefte'], bauch: [], quadrizeps: ['knie'],
-  beinbeuger: ['knie', 'huefte'], gesaess: ['huefte'], waden: [],
+  brust: ['schulter', 'ellbogen'], schulter_vorn: ['schulter'], schulter_seite: ['schulter'], schulter_hinten: ['schulter'], trizeps: ['ellbogen'], bizeps: ['ellbogen'], unterarme: ['handgelenk', 'ellbogen'],
+  lat: ['schulter', 'ellbogen'], oberer_ruecken: ['schulter'], nacken: ['schulter'], unterer_ruecken: ['huefte'], bauch: [], schraege_bauch: [], quadrizeps: ['knie'],
+  beinbeuger: ['knie', 'huefte'], gesaess: ['huefte'], abduktoren: ['huefte'], adduktoren: ['huefte'], waden: [],
 };
 // Übungen mit besonders hoher Sehnen-/Gelenkbelastung (Faktor > 1). Gerade-Arm-Skills belasten v. a. Bizepssehne/Ellbogen.
 const JOINT_OVERRIDE = {
