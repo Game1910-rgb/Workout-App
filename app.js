@@ -120,7 +120,9 @@ function toast(msg, ms = 2500, action) {
 function openSheet(html) { $('#sheet').innerHTML = `<div class="grabber"></div>` + html; $('#modal').classList.remove('hidden'); $('#sheet').scrollTop = 0; }
 function closeSheet() { $('#modal').classList.add('hidden'); $('#sheet').innerHTML = ''; sheetCtx = {}; }
 let sheetCtx = {};
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeSheet(); });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') leaveSheet(); });
+// Unterseite (Auswahl, Block, Supersatz) verlassen: zurück zur vorherigen Ansicht, falls es eine gibt
+function leaveSheet() { const back = sheetCtx.back; closeSheet(); if (typeof back === 'function') back(); }
 
 function confirmBox(text, okLabel = 'OK', danger = false) {
   return new Promise(res => {
@@ -278,6 +280,172 @@ function setLabel(e, st, plain) {
 }
 function bestSet(sets) { return sets.reduce((a, s) => (setE1rm(s) || setMaxR(s)) > (setE1rm(a) || setMaxR(a)) ? s : a, sets[0]); }
 
+/* ---------- Blöcke und Supersätze ---------- */
+// Routinen (items) und Trainings (entries) nutzen dasselbe Modell: eine flache Liste, in der jede Übung
+// optional `block` (ID aus o.blocks) und `ss` (Supersatz-ID) trägt. normGroups hält Gruppen zusammenhängend.
+const BLOCK_COLORS = ['#ff4757', '#5b9bff', '#ffb547', '#34d399', '#a78bfa', '#f472b6'];
+const listOf = o => o.items || o.entries;
+const ssMembers = (o, i) => { const l = listOf(o), g = l[i].ss; return g ? l.filter(x => x.ss === g) : [l[i]]; };
+function normGroups(o) {
+  const l = listOf(o), ids = new Set((o.blocks = o.blocks || []).map(b => b.id));
+  l.forEach(x => { if (x.block && !ids.has(x.block)) delete x.block; });
+  const gather = (arr, same) => { const out = [], seen = new Set(); arr.forEach(x => { if (seen.has(x)) return; arr.filter(y => y === x || same(x, y)).forEach(y => { if (!seen.has(y)) { seen.add(y); out.push(y); } }); }); return out; };
+  let out = gather(l, (x, y) => x.block && x.block === y.block);
+  out = gather(out, (x, y) => x.ss && x.ss === y.ss && x.block === y.block);
+  // Supersatz braucht mindestens zwei direkt benachbarte Übungen
+  const lone = out.filter((x, i) => x.ss && ![out[i - 1], out[i + 1]].some(y => y && y.ss === x.ss && y.block === x.block));
+  lone.forEach(x => delete x.ss);
+  l.splice(0, l.length, ...out);
+}
+// Liste in Abschnitte (Block oder ohne Block) und Einheiten (einzelne Übung oder Supersatz) zerlegen
+function segments(o) {
+  const segs = [], blocks = o.blocks || [];
+  let n = 0, letter = 0;
+  listOf(o).forEach((x, i) => {
+    let sg = segs[segs.length - 1];
+    if (!sg || (sg.block?.id || null) !== (x.block || null)) segs.push(sg = { block: blocks.find(b => b.id === x.block) || null, units: [] });
+    const u = sg.units[sg.units.length - 1];
+    if (x.ss && u && u.ss === x.ss) u.idx.push(i); else sg.units.push({ ss: x.ss || null, idx: [i], letter: x.ss ? String.fromCharCode(65 + letter++ % 26) : '' });
+  });
+  blocks.forEach(b => { if (!segs.some(sg => sg.block === b)) segs.push({ block: b, units: [] }); });
+  segs.forEach(sg => { if (sg.block) sg.no = ++n; });
+  return segs;
+}
+const unitsOf = o => segments(o).flatMap(sg => sg.units.map(u => ({ ...u, block: sg.block })));
+const unitAt = (o, i) => unitsOf(o).find(u => u.idx.includes(i));
+const blockTitle = sg => sg.block.name || `Block ${sg.no}`;
+// Einträge an den Positionen idx herausnehmen und vor/hinter der Einheit bei `at` wieder einsetzen
+function jump(o, idx, at, dir) {
+  const l = listOf(o), moved = idx.map(k => l[k]), target = unitAt(o, at).idx.map(k => l[k]);
+  const rest = l.filter(x => !moved.includes(x));
+  rest.splice(dir < 0 ? rest.indexOf(target[0]) : rest.indexOf(target[target.length - 1]) + 1, 0, ...moved);
+  l.splice(0, l.length, ...rest);
+}
+function moveUnit(o, i, dir) {
+  const l = listOf(o), { idx } = unitAt(o, i), xs = idx.map(k => l[k]), b = xs[0].block;
+  if (b && l.every(x => x.block !== b || xs.includes(x))) return moveBlock(o, b, dir);
+  const at = dir < 0 ? idx[0] - 1 : idx[idx.length - 1] + 1, nb = l[at];
+  if (nb && nb.block === b) jump(o, idx, at, dir);
+  else xs.forEach(x => { if (nb && nb.block) x.block = nb.block; else delete x.block; }); // über die Blockgrenze: Platz bleibt, Block wechselt
+  normGroups(o);
+}
+function moveItem(o, i, dir) {
+  const l = listOf(o), x = l[i], nb = l[i + dir];
+  if (!x.ss) return moveUnit(o, i, dir);
+  if (nb && nb.ss === x.ss) { l[i] = nb; l[i + dir] = x; } else delete x.ss; // am Rand: Supersatz verlassen
+  normGroups(o);
+}
+function moveBlock(o, id, dir) {
+  const l = listOf(o), idx = l.map((x, k) => k).filter(k => l[k].block === id);
+  const at = idx.length ? (dir < 0 ? idx[0] - 1 : idx[idx.length - 1] + 1) : -1;
+  if (!l[at]) return;
+  const nbBlock = l[at].block;
+  if (!nbBlock) jump(o, idx, at, dir);
+  else { const nIdx = l.map((x, k) => k).filter(k => l[k].block === nbBlock); jump(o, idx, dir < 0 ? nIdx[0] : nIdx[nIdx.length - 1], dir); }
+  normGroups(o);
+}
+// Übung i mit den Übungen in `others` zu einem Supersatz verbinden (leer = Supersatz auflösen)
+function setSuperset(o, i, others) {
+  const l = listOf(o), a = l[i], old = ssMembers(o, i), mem = l.filter((x, k) => k === i || others.has(k));
+  old.forEach(x => delete x.ss);
+  if (mem.length > 1) {
+    const g = uid(), rest = Math.max(...mem.map(x => x.rest || 0));
+    const before = l.slice(0, i).filter(x => !mem.includes(x)).length, others2 = l.filter(x => !mem.includes(x));
+    mem.forEach(x => { x.ss = g; x.rest = rest; if (a.block) x.block = a.block; else delete x.block; });
+    others2.splice(before, 0, ...mem); l.splice(0, l.length, ...others2);
+  }
+  normGroups(o);
+}
+function setBlockMembers(o, id, sel) {
+  const l = listOf(o), old = l.filter(x => x.block === id), chosen = l.filter((x, k) => sel.has(k));
+  const mem = [...old.filter(x => chosen.includes(x)), ...chosen.filter(x => !old.includes(x))], out = old.filter(x => !chosen.includes(x));
+  const first = l.findIndex(x => (old.length ? old : chosen).includes(x));
+  const rest = l.filter(x => !mem.includes(x) && !out.includes(x));
+  const before = l.slice(0, Math.max(0, first)).filter(x => rest.includes(x)).length;
+  mem.forEach(x => x.block = id); out.forEach(x => delete x.block);
+  rest.splice(before, 0, ...mem, ...out); l.splice(0, l.length, ...rest);
+  normGroups(o);
+}
+function addToBlock(o, x, id) {
+  const l = listOf(o); if (id) x.block = id;
+  const last = id ? l.map(y => y.block).lastIndexOf(id) : -1;
+  if (last >= 0) l.splice(last + 1, 0, x); else l.push(x);
+  normGroups(o);
+}
+// Kontext: "plan" = Routine im Editor, "sess" = laufendes Training
+const groupObj = c => c === 'plan' ? editTpl : S.active;
+function groupDone(c) { if (c === 'plan') return drawPlanEditor(); pendingEffort = null; save('active'); closeSheet(); render(); }
+const groupBack = c => c === 'plan' ? drawPlanEditor : null;
+
+function unitChecks(o, units, sel) {
+  return units.map(u => { const on = u.idx.every(k => sel.has(k));
+    return `<div class="list-item tap" data-a="grp-check" data-idx="${u.idx.join(',')}" role="checkbox" aria-checked="${on}"><span class="check ${on ? 'on' : ''}"></span><div class="grow">${u.idx.map(k => esc(ex(listOf(o)[k].exId).name)).join(' + ')}${u.ss ? ' <span class="tag red">superset</span>' : ''}</div>${u.block ? `<span class="small muted">${esc(u.block.name || 'other block')}</span>` : ''}</div>`; }).join('');
+}
+function openBlock(c, id) {
+  const o = groupObj(c); o.blocks = o.blocks || [];
+  if (sheetCtx.plan) planScroll = $('#sheet').scrollTop;
+  const sg = id && segments(o).find(x => x.block?.id === id), b = sg ? sg.block : null;
+  const used = o.blocks.map(x => x.color);
+  const color = b ? b.color : BLOCK_COLORS.find(k => !used.includes(k)) || BLOCK_COLORS[o.blocks.length % BLOCK_COLORS.length];
+  const sel = new Set(listOf(o).map((x, k) => k).filter(k => b && listOf(o)[k].block === id));
+  const units = unitsOf(o).map(u => u.block === b ? { ...u, block: null } : u);
+  openSheet(`<div class="sheet-head"><h2>${b ? 'Edit block' : 'New block'}</h2><button class="iconbtn" data-a="sheet-back" aria-label="Close">✕</button></div>
+    <label>Name</label><input type="text" id="bk-name" value="${esc(b?.name)}" placeholder="${b ? 'Block ' + sg.no : 'e.g. Calisthenics skills'}">
+    <div class="row wrap" style="margin-top:6px;gap:0">${['Warm-up', 'Skills', 'Gym', 'Core'].map(n => `<button class="chip" data-a="bk-suggest" data-n="${n}">${n}</button>`).join('')}</div>
+    <label>Color</label><div class="swatches">${BLOCK_COLORS.map((k, i) => `<button class="swatch ${k === color ? 'on' : ''}" style="--bc:${k}" data-a="bk-color" data-c="${k}" aria-label="Color ${i + 1}"></button>`).join('')}</div>
+    ${units.length ? `<label>Exercises in this block</label>${unitChecks(o, units, sel)}` : '<div class="small muted" style="margin-top:12px">You can add exercises to the block next.</div>'}
+    <button class="btn block" style="margin-top:16px" data-a="bk-save">${b ? 'Save block' : 'Create block'}</button>
+    ${b ? '<button class="btn danger block" style="margin-top:10px" data-a="bk-del">Remove block, keep exercises</button>' : ''}`);
+  sheetCtx = { grp: c, blockId: id || null, color, sel, back: groupBack(c) };
+}
+function openSuperset(c, i) {
+  const o = groupObj(c), l = listOf(o);
+  if (l.length < 2) return toast('Add a second exercise first');
+  if (sheetCtx.plan) planScroll = $('#sheet').scrollTop;
+  const sel = new Set(l.map((x, k) => k).filter(k => k !== i && l[i].ss && l[k].ss === l[i].ss));
+  const units = l.map((x, k) => ({ idx: [k], ss: x.ss && x.ss !== l[i].ss ? x.ss : null, block: x.block !== l[i].block ? (o.blocks || []).find(b => b.id === x.block) : null })).filter(u => u.idx[0] !== i);
+  openSheet(`<div class="sheet-head"><h2>Superset with ${esc(ex(l[i].exId).name)}</h2><button class="iconbtn" data-a="sheet-back" aria-label="Close">✕</button></div>
+    <div class="small muted">Pick one or more exercises. You do them back to back, and the rest timer starts after the full round.</div>
+    ${unitChecks(o, units, sel)}
+    <button class="btn block" style="margin-top:16px" data-a="ss-save">Save superset</button>
+    ${l[i].ss ? '<button class="btn danger block" style="margin-top:10px" data-a="ss-del">Split superset</button>' : ''}`);
+  sheetCtx = { grp: c, i, sel, back: groupBack(c) };
+}
+// Gemeinsames Gerüst für Editor und Training: card(i, label) zeichnet eine Übung
+function renderGroups(o, c, card) {
+  const l = listOf(o);
+  return segments(o).map(sg => {
+    const body = sg.units.map(u => !u.ss ? card(u.idx[0], '') : `<div class="superset"><div class="ss-head"><span class="ss-pill">Superset ${u.letter}</span>
+        <span class="small muted grow">${c === 'plan' ? '' : `Rest ${l[u.idx[0]].rest}s after each round`}</span>
+        ${c === 'plan' ? `<button class="iconbtn" data-a="ss-move" data-i="${u.idx[0]}" data-d="-1" aria-label="Move superset up">↑</button><button class="iconbtn" data-a="ss-move" data-i="${u.idx[0]}" data-d="1" aria-label="Move superset down">↓</button>` : ''}
+        <button class="iconbtn" data-a="ss-open" data-g="${c}" data-i="${u.idx[0]}" aria-label="Edit superset">⋯</button></div>
+        ${c === 'plan' ? `<div class="row ss-rest"><span class="small muted grow">Rest after each round (s)</span><input type="text" inputmode="numeric" data-pl="rest" data-i="${u.idx[0]}" value="${l[u.idx[0]].rest}" aria-label="Rest after each round"></div>` : ''}
+        ${u.idx.map((k, n) => card(k, u.letter + (n + 1))).join('')}</div>`).join('');
+    if (!sg.block) return body;
+    const id = sg.block.id, sets = c === 'sess' ? sg.units.flatMap(u => u.idx).flatMap(k => l[k].sets) : [];
+    return `<section class="ex-block" style="--bc:${esc(sg.block.color)}"><div class="block-head"><div class="grow">${sg.block.name ? `<div class="block-no">Block ${sg.no}</div>` : ''}<h2>${esc(blockTitle(sg))}</h2></div>
+      ${sets.length ? `<span class="small muted">${sets.filter(x => x.done).length}/${sets.length} sets</span>` : ''}
+      ${c === 'plan' && sg.units.length ? `<button class="iconbtn" data-a="bk-move" data-id="${id}" data-d="-1" aria-label="Move block up">↑</button><button class="iconbtn" data-a="bk-move" data-id="${id}" data-d="1" aria-label="Move block down">↓</button>` : ''}
+      <button class="iconbtn" data-a="bk-open" data-g="${c}" data-id="${id}" aria-label="Edit block">⋯</button></div>
+      ${body || '<div class="small muted" style="margin-bottom:8px">No exercises yet.</div>'}
+      <button class="link bk-add" data-a="${c === 'plan' ? 'pl-add' : 'add-ex'}" data-block="${id}">＋ Add to ${esc(blockTitle(sg))}</button></section>`;
+  }).join('');
+}
+// Kompakte Ansicht für Routinenliste und Trainingsdetails: line(eintrag) zeichnet eine Zeile
+function renderGroupsCompact(o, line) {
+  const l = listOf(o);
+  return segments(o).filter(sg => sg.units.length).map(sg => {
+    const body = sg.units.map(u => u.ss ? `<div class="ss-mini"><div class="ss-mini-label">Superset</div>${u.idx.map(k => line(l[k])).join('')}</div>` : line(l[u.idx[0]])).join('');
+    return sg.block ? `<div class="block-mini" style="--bc:${esc(sg.block.color)}"><div class="block-mini-name">${esc(blockTitle(sg))}</div>${body}</div>` : body;
+  }).join('');
+}
+// Nächste Übung derselben Supersatz-Runde, die noch keinen Satz in dieser Runde hat
+function nextInRound(o, i) {
+  const l = listOf(o); if (!l[i].ss) return -1;
+  const idx = unitAt(o, i).idx, p = idx.indexOf(i), n = k => l[k].sets.filter(x => x.done).length;
+  return [...idx.slice(p + 1), ...idx.slice(0, p)].find(k => n(k) < n(i) && l[k].sets.some(x => !x.done)) ?? -1;
+}
+
 /* ---------- Training ---------- */
 function renderTrain() {
   if (S.active) return renderLogger();
@@ -315,7 +483,8 @@ function lastEntryUni(exId) { for (let i = S.sessions.length - 1; i >= 0; i--) {
 function startSession(tpl, pastStart, pastDur) {
   S.active = { id: uid(), name: tpl ? tpl.name : 'Workout', templateId: tpl?.id || null, start: pastStart || Date.now(),
     ...(pastStart ? { past: true, dur: pastDur || 60 } : {}),
-    entries: tpl ? tpl.items.map(i => newEntry(i.exId, i.sets, i.reps, i.rest, i.uni)) : [] };
+    blocks: clone(tpl?.blocks || []),
+    entries: tpl ? tpl.items.map(i => ({ ...newEntry(i.exId, i.sets, i.reps, i.rest, i.uni), ...(i.block ? { block: i.block } : {}), ...(i.ss ? { ss: i.ss } : {}) })) : [] };
   save('active'); S.tab = 'train'; render(true); if (!pastStart) keepAwake();
   if (!tpl) openPicker(id => { S.active.entries.push(newEntry(id)); save('active'); render(); });
 }
@@ -329,12 +498,13 @@ function renderLogger() {
     ${!fixedTime ? (() => { const w = loadWarnings(true).filter(x => x.v.ratio > 1.5); return w.length ? `<div class="load-warn" data-a="load-info">⚠️ <b>${w.map(x => JOINTS[x.j]).join(', ')}</b>: ${w.map(x => x.v.ratio === Infinity ? 'newly loaded' : '+' + Math.round((x.v.ratio - 1) * 100) + '%').join(' / ')} in the last 7 days vs. your average. Better not to push further today.</div>` : ''; })() : ''}
     ${fixedTime ? `<div class="row" style="margin-top:6px"><div class="grow"><label style="margin-top:0">Date & time</label><input type="datetime-local" data-f="sstart" value="${toLocalInput(a.start)}" max="${toLocalInput(Date.now())}"></div>
       <div style="width:96px"><label style="margin-top:0">Duration (min)</label><input type="text" inputmode="numeric" data-f="sdur" value="${a.dur ?? Math.round(((a.end || a.start) - a.start) / 60000)}"></div></div>` : ''}</div>`;
-  a.entries.forEach((en, i) => {
-    const e = ex(en.exId), last = lastEntryFor(en.exId, a.start), prev = last && last.sets;
+  h += renderGroups(a, 'sess', (i, label) => {
+    let h = '';
+    const en = a.entries[i], e = ex(en.exId), last = lastEntryFor(en.exId, a.start), prev = last && last.sets;
     const isT = e.type === 't', uni = !!en.uni;
     const doneN = en.sets.filter(s => s.done).length;
-    h += `<div class="card ex-card ${doneN === en.sets.length && doneN ? 'complete' : ''}"><div class="ex-head"><div class="grow"><h3>${esc(e.name)}</h3>
-      <div class="small muted">Rest ${en.rest}s${en.targetReps ? ` · Target ${en.targetReps} ${isT ? 's' : 'reps'}` : ''}${uni ? ' · <span class="tag">per side</span>' : ''}</div></div>
+    h += `<div class="card ex-card ${doneN === en.sets.length && doneN ? 'complete' : ''}"><div class="ex-head"><div class="grow"><h3>${label ? `<span class="ss-no">${label}</span>` : ''}${esc(e.name)}</h3>
+      <div class="small muted">${[label ? '' : `Rest ${en.rest}s`, en.targetReps ? `Target ${en.targetReps} ${isT ? 's' : 'reps'}` : '', uni ? '<span class="tag">per side</span>' : ''].filter(Boolean).join(' · ')}</div></div>
       <button class="iconbtn" data-a="entry-menu" data-i="${i}">⋯</button></div>
       ${last ? `<div class="last"><span>Last time · ${fmtDate(last.t, { day: '2-digit', month: '2-digit' })}</span><b>${prev.map(s => setLabel(e, s)).join('&nbsp;· ')}</b>${last.note ? `<span class="last-note">📝 ${esc(last.note)}</span>` : ''}</div>` : `<div class="last none">First time doing this exercise 🎉</div>`}
       <textarea class="note" rows="1" data-f="enote" data-i="${i}" placeholder="📝 Notes" aria-label="Notes for ${esc(e.name)}">${esc(en.note)}</textarea>
@@ -359,8 +529,9 @@ function renderLogger() {
     });
     h += `</table><div class="row between"><button class="link" data-a="add-set" data-i="${i}">＋ Set</button>
       <button class="link muted" data-a="del-set" data-i="${i}">− Set</button></div></div>`;
+    return h;
   });
-  h += `<button class="btn sec block" data-a="add-ex">＋ Add exercise</button><div class="gap"></div>
+  h += `<div class="row"><button class="btn sec grow" data-a="add-ex">＋ Add exercise</button><button class="btn sec grow" data-a="bk-open" data-g="sess">＋ Add block</button></div><div class="gap"></div>
     <button class="btn good block big" data-a="finish">${a.editOf ? 'Save changes' : 'Finish workout'}</button><div class="gap"></div>
     <button class="btn danger block" data-a="discard">${a.editOf ? 'Cancel editing' : 'Discard workout'}</button>`;
   return h;
@@ -386,14 +557,22 @@ function chooseEffort(k) {
   st.done = true; st.rir = k; save('active'); render();
   if (navigator.vibrate) navigator.vibrate(15);
   const moreLeft = S.active.entries.some(x => x.sets.some(s => !s.done));
-  if (moreLeft && en.rest > 0 && !S.active.past && !S.active.editOf) Timer.start(en.rest);
+  if (S.active.past || S.active.editOf) return;
+  const next = nextInRound(S.active, i);
+  if (next >= 0) { // im Supersatz ohne Pause weiter zur nächsten Übung
+    Timer.stop(); toast(`Superset: now ${ex(S.active.entries[next].exId).name}`);
+    const set = S.active.entries[next].sets.findIndex(s => !s.done);
+    document.querySelector(`.chk[data-i="${next}"][data-j="${set}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  } else if (moreLeft && en.rest > 0) Timer.start(en.rest);
 }
 
 async function finishSession() {
   const a = clone(S.active);
-  a.entries = a.entries.map(en => ({ exId: en.exId, rest: en.rest, uni: !!en.uni,
+  a.entries = a.entries.map(en => ({ exId: en.exId, rest: en.rest, uni: !!en.uni, ...(en.block ? { block: en.block } : {}), ...(en.ss ? { ss: en.ss } : {}),
     sets: en.sets.filter(s => s.done).map(s => Object.assign(en.uni ? { w: s.w, r: s.r, w2: s.w2 ?? null, r2: s.r2 ?? null } : { w: s.w, r: s.r }, s.rir ? { rir: s.rir } : {})),
     ...(en.note?.trim() ? { note: en.note.trim() } : {}) })).filter(en => en.sets.length || en.note);
+  normGroups(a);
+  a.blocks = a.blocks.filter(b => a.entries.some(en => en.block === b.id));
   if (a.note?.trim()) a.note = a.note.trim(); else delete a.note;
   if (!a.entries.some(en => en.sets.length)) {
     if (await confirmBox('No sets completed. Discard workout?', 'Discard', true)) discardSession(true);
@@ -432,17 +611,25 @@ async function discardSession(force) {
 }
 
 function entryMenu(i) {
-  const en = S.active.entries[i];
-  sheetCtx = { i, uni: !!en.uni };
+  const en = S.active.entries[i], blocks = segments(S.active).filter(sg => sg.block);
   openSheet(`<div class="sheet-head"><h2>${esc(ex(en.exId).name)}</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
-    <label>Rest between sets (seconds)</label><input type="text" inputmode="numeric" id="em-rest" value="${en.rest}">
+    <label>${en.ss ? 'Rest after each superset round (seconds)' : 'Rest between sets (seconds)'}</label><input type="text" inputmode="numeric" id="em-rest" value="${en.rest}">
     <div class="row wrap" style="margin-top:6px">${[60, 90, 120, 180].map(s => `<button class="chip" onclick="document.getElementById('em-rest').value=${s}">${s} s</button>`).join('')}</div>
     <div class="list-item"><div class="grow">Track per side<div class="small muted">for single-arm or single-leg exercises (left/right)</div></div>
       <button class="switch ${en.uni ? 'on' : ''}" data-a="em-uni"><i></i></button></div>
+    ${blocks.length ? `<label>Block</label><div class="row wrap" style="gap:0"><button class="chip ${en.block ? '' : 'sel'}" data-a="em-block" data-id="">None</button>${blocks.map(sg => `<button class="chip ${en.block === sg.block.id ? 'sel' : ''}" data-a="em-block" data-id="${sg.block.id}">${esc(blockTitle(sg))}</button>`).join('')}</div>` : ''}
+    <button class="btn sec block" style="margin-top:10px" data-a="em-ss">${en.ss ? 'Edit superset' : 'Make a superset'}</button>
     <div class="row" style="margin-top:10px"><button class="btn sec grow" data-a="em-up">↑ Move up</button><button class="btn sec grow" data-a="em-down">↓ Move down</button></div>
     <button class="btn sec block" style="margin-top:10px" data-a="em-swap">Replace exercise</button>
     <button class="btn danger block" style="margin-top:10px" data-a="em-del">Remove exercise</button>
     <button class="btn block" style="margin-top:10px" data-a="em-save">Done</button>`);
+  sheetCtx = { i, uni: !!en.uni };
+}
+// Eingaben aus dem Übungsmenü übernehmen (Pause gilt im Supersatz für alle Übungen der Runde)
+function applyEntryMenu() {
+  const i = sheetCtx.i, en = S.active.entries[i], n = parseInt($('#em-rest').value, 10);
+  if (n >= 0) ssMembers(S.active, i).forEach(x => x.rest = n);
+  en.uni = sheetCtx.uni; return i;
 }
 
 /* ---------- Übungsauswahl ---------- */
@@ -495,33 +682,36 @@ function renderPlans() {
     <button class="btn" data-a="new-plan">Create routine</button><br><br><button class="btn sec" data-a="sample-plans">Browse sample routines</button></div>`;
   return S.templates.map(t => `<div class="card"><div class="row between"><h3 class="grow" style="margin:0">${esc(t.name)}</h3>
       <button class="iconbtn del" data-a="quick-del-plan" data-id="${t.id}" aria-label="Delete routine">${ICON.trash}</button></div>
-    <div style="margin-top:8px">${t.items.map(i => { const e = ex(i.exId), l = lastEntryFor(i.exId);
-      return `<div class="plan-line"><span class="muted">${i.sets}×${i.reps || '–'}${e.type === 't' ? ' s' : ''}</span><span class="grow">${esc(e.name)}${i.uni ? ' <span class="tag">per side</span>' : ''}</span>${l ? `<span class="small muted">last ${setLabel(e, bestSet(l.sets))}</span>` : ''}</div>`; }).join('') || '<span class="muted small">No exercises</span>'}</div>
+    <div style="margin-top:8px">${renderGroupsCompact(t, i => { const e = ex(i.exId), l = lastEntryFor(i.exId);
+      return `<div class="plan-line"><span class="muted">${i.sets}×${i.reps || '–'}${e.type === 't' ? ' s' : ''}</span><span class="grow">${esc(e.name)}${i.uni ? ' <span class="tag">per side</span>' : ''}</span>${l ? `<span class="small muted">last ${setLabel(e, bestSet(l.sets))}</span>` : ''}</div>`; }) || '<span class="muted small">No exercises</span>'}</div>
     <div class="row" style="margin-top:12px"><button class="btn sec sm grow" data-a="edit-plan" data-id="${t.id}">Edit</button><button class="btn sm grow" data-a="start-tpl" data-id="${t.id}">Start</button></div></div>`).join('')
     + `<button class="btn sec block" data-a="sample-plans">Sample routines (gym & calisthenics)</button>`;
 }
-let editTpl = null;
+let editTpl = null, planScroll = 0;
 function openPlanEditor(id) {
   editTpl = id ? clone(S.templates.find(t => t.id === id)) : { id: uid(), name: '', items: [], isNew: true };
+  editTpl.blocks = editTpl.blocks || []; planScroll = 0;
   drawPlanEditor();
 }
 function drawPlanEditor() {
   const t = editTpl;
-  sheetCtx = { plan: true };
+  if (sheetCtx.plan) planScroll = $('#sheet').scrollTop;
   openSheet(`<div class="sheet-head"><h2>${t.isNew ? 'New routine' : 'Edit routine'}</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
     <label>Name</label><input type="text" id="pl-name" value="${esc(t.name)}" placeholder="e.g. Push, Upper A…">
-    <div style="margin-top:12px">${t.items.map((it, i) => `<div class="card inner">
-      <div class="row between"><b class="grow">${esc(ex(it.exId).name)}</b>
+    <div style="margin-top:12px">${renderGroups(t, 'plan', (i, label) => { const it = t.items[i]; return `<div class="card inner">
+      <div class="row between"><b class="grow">${label ? `<span class="ss-no">${label}</span>` : ''}${esc(ex(it.exId).name)}</b>
         <button class="iconbtn" data-a="pl-up" data-i="${i}">↑</button><button class="iconbtn" data-a="pl-down" data-i="${i}">↓</button><button class="iconbtn" data-a="pl-del" data-i="${i}">✕</button></div>
       <div class="row" style="margin-top:6px">
         <div class="grow"><label style="margin-top:0">Sets</label><input type="text" inputmode="numeric" data-pl="sets" data-i="${i}" value="${it.sets}"></div>
         <div class="grow"><label style="margin-top:0">${ex(it.exId).type === 't' ? 'Seconds' : 'Reps'}</label><input type="text" inputmode="numeric" data-pl="reps" data-i="${i}" value="${it.reps ?? ''}"></div>
-        <div class="grow"><label style="margin-top:0">Rest (s)</label><input type="text" inputmode="numeric" data-pl="rest" data-i="${i}" value="${it.rest}"></div>
+        ${label ? '' : `<div class="grow"><label style="margin-top:0">Rest (s)</label><input type="text" inputmode="numeric" data-pl="rest" data-i="${i}" value="${it.rest}"></div>`}
       </div>
-      <div class="row between" style="margin-top:8px"><span class="small muted">Per side (single arm/leg)</span><button class="switch ${it.uni ? 'on' : ''}" data-a="pl-uni" data-i="${i}"><i></i></button></div></div>`).join('')}</div>
-    <button class="btn sec block" data-a="pl-add">＋ Add exercise</button>
+      <div class="row between" style="margin-top:8px"><span class="small muted">Per side (single arm/leg)</span><button class="switch ${it.uni ? 'on' : ''}" data-a="pl-uni" data-i="${i}"><i></i></button></div>
+      ${label ? '' : `<button class="link small" data-a="ss-open" data-g="plan" data-i="${i}">＋ Superset</button>`}</div>`; })}</div>
+    <div class="row"><button class="btn sec grow" data-a="pl-add">＋ Add exercise</button><button class="btn sec grow" data-a="bk-open" data-g="plan">＋ Add block</button></div>
     <button class="btn block" style="margin-top:10px" data-a="pl-save">Save routine</button>
     ${t.isNew ? '' : '<button class="btn danger block" style="margin-top:10px" data-a="pl-remove">Delete routine</button>'}`);
+  sheetCtx = { plan: true }; $('#sheet').scrollTop = planScroll;
   $('#pl-name').addEventListener('input', e => { editTpl.name = e.target.value; });
 }
 function openSamplePlans() {
@@ -763,7 +953,7 @@ function renderProgress() {
     <div class="small">${p.sets.map(s => setLabel(e, s)).join(' · ')}</div></div><span class="chev">›</span></div>`).join('')}</div>`;
   return h;
 }
-function lineChart(pts, unit, color = '#5b9bff') {
+function lineChart(pts, unit, color = '#ff4757') {
   if (!pts.length) return '<div class="muted small">No data</div>';
   const W = 340, H = 196, L = 40, R = 12, T = 20, B = 26;
   let min = Math.min(...pts.map(p => p.y)), max = Math.max(...pts.map(p => p.y));
@@ -786,11 +976,11 @@ function lineChart(pts, unit, color = '#5b9bff') {
 function barChart(vals) {
   const W = 340, H = 150, L = 22, B = 22, T = 10, max = Math.max(3, ...vals.map(v => v.y));
   const bw = (W - L) / vals.length;
-  let g = `<defs><linearGradient id="bg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7cb0ff"/><stop offset="1" stop-color="#4f7dff"/></linearGradient></defs>`;
+  let g = `<defs><linearGradient id="bg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff6b78"/><stop offset="1" stop-color="#d31334"/></linearGradient></defs>`;
   for (let i = 0; i <= max; i += Math.ceil(max / 3)) { const yy = T + (1 - i / max) * (H - T - B); g += `<line x1="${L}" x2="${W}" y1="${yy}" y2="${yy}" stroke="rgba(255,255,255,.07)"/><text x="${L - 5}" y="${yy + 3}" fill="#9aa1b1" font-size="9" text-anchor="end">${i}</text>`; }
   vals.forEach((v, i) => {
     const hh = v.y / max * (H - T - B), xx = L + i * bw + bw * .18;
-    g += `<rect x="${xx}" y="${H - B - hh}" width="${bw * .64}" height="${hh}" rx="4" fill="${i === vals.length - 1 ? 'url(#bg1)' : 'rgba(124,176,255,.45)'}"/>`;
+    g += `<rect x="${xx}" y="${H - B - hh}" width="${bw * .64}" height="${hh}" rx="4" fill="${i === vals.length - 1 ? 'url(#bg1)' : 'rgba(255,71,87,.4)'}"/>`;
     if (i % 3 === 2 || i === vals.length - 1) g += `<text x="${xx + bw * .32}" y="${H - 7}" fill="#9aa1b1" font-size="8.5" text-anchor="middle">${v.label}</text>`;
   });
   return `<svg viewBox="0 0 ${W} ${H}">${g}</svg>`;
@@ -804,7 +994,7 @@ function showSession(id) {
     <div class="small muted">${fmtDate(s.start, { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date(s.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${fmtDur(s.end - s.start)}</div>
     ${s.note ? `<div class="note-view">📝 ${esc(s.note)}</div>` : ''}
     <div class="stats" style="margin:12px 0"><div class="stat"><b>${s.entries.filter(en => en.sets.length).length}</b><span>exercises</span></div><div class="stat"><b>${sessSetCount(s)}</b><span>sets</span></div><div class="stat"><b>${fmtNum(sessVolume(s))}</b><span>kg volume</span></div></div>
-    ${s.entries.map(en => { const e = ex(en.exId); return `<div class="card inner"><b>${esc(e.name)}</b><div class="small" style="margin-top:4px">${en.sets.map((st, i) => `<span class="chip">${i + 1}. ${setLabel(e, st)}</span>`).join('') || '<span class="muted">No sets</span>'}</div>${en.note ? `<div class="note-view">📝 ${esc(en.note)}</div>` : ''}</div>`; }).join('')}
+    ${renderGroupsCompact(s, en => { const e = ex(en.exId); return `<div class="card inner"><b>${esc(e.name)}</b><div class="small" style="margin-top:4px">${en.sets.map((st, i) => `<span class="chip">${i + 1}. ${setLabel(e, st)}</span>`).join('') || '<span class="muted">No sets</span>'}</div>${en.note ? `<div class="note-view">📝 ${esc(en.note)}</div>` : ''}</div>`; })}
     <div class="row"><button class="btn sec grow" data-a="edit-session">Edit</button><button class="btn danger grow" data-a="del-session">Delete</button></div>`);
 }
 
@@ -832,7 +1022,7 @@ function renderMore() {
     <button class="btn danger block" style="margin-top:10px" data-a="wipe">Delete all data</button></div>
   <div class="small muted" style="text-align:center">Workout · Version ${APP_VERSION}</div>`;
 }
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 
 async function exportData() {
   const data = { app: 'workout', version: 2, exportedAt: new Date().toISOString(), exercises: S.exercises.filter(e => !e.builtin || e.hidden), templates: S.templates, sessions: S.sessions, body: S.body, settings: S.settings };
@@ -938,7 +1128,7 @@ document.addEventListener('change', e => {
   if (e.target.dataset.f === 'sstart' && e.target.value) { const t = new Date(e.target.value).getTime(); if (t && t <= Date.now()) { S.active.start = t; save('active'); render(); } else toast('The date can\'t be in the future'); }
   if (e.target.dataset.f === 'progEx') { S.progEx = e.target.value; render(); }
   if (e.target.id === 'import-file' && e.target.files[0]) { importData(e.target.files[0]); e.target.value = ''; }
-  if (e.target.dataset.pl) { const it = editTpl.items[e.target.dataset.i], n = parseInt(e.target.value, 10); it[e.target.dataset.pl] = isNaN(n) ? (e.target.dataset.pl === 'reps' ? null : it[e.target.dataset.pl]) : n; }
+  if (e.target.dataset.pl) { const it = editTpl.items[e.target.dataset.i], n = parseInt(e.target.value, 10); it[e.target.dataset.pl] = isNaN(n) ? (e.target.dataset.pl === 'reps' ? null : it[e.target.dataset.pl]) : n; if (e.target.dataset.pl === 'rest') ssMembers(editTpl, +e.target.dataset.i).forEach(x => x.rest = it.rest); }
 });
 
 const actions = {
@@ -959,19 +1149,54 @@ const actions = {
   'set-effort': d => chooseEffort(d.k),
   'add-set': d => { const en = S.active.entries[d.i]; en.sets.push({ w: null, r: null, done: false }); save('active'); render(); },
   'del-set': d => { const en = S.active.entries[d.i]; if (en.sets.length > 1) { en.sets.pop(); save('active'); render(); } },
-  'add-ex': () => openPicker(id => { S.active.entries.push(newEntry(id)); save('active'); render(); setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50); }),
+  'add-ex': d => { const b = d.block; openPicker(id => {
+    const en = newEntry(id); addToBlock(S.active, en, b); pendingEffort = null; save('active'); render();
+    setTimeout(() => document.querySelector(`[data-a="entry-menu"][data-i="${S.active.entries.indexOf(en)}"]`)?.closest('.card').scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+  }); },
+  'sheet-back': leaveSheet,
+  'bk-open': d => openBlock(d.g, d.id),
+  'bk-move': d => { moveBlock(editTpl, d.id, +d.d); drawPlanEditor(); },
+  'bk-suggest': d => { $('#bk-name').value = d.n; },
+  'bk-color': (d, el) => { sheetCtx.color = d.c; document.querySelectorAll('.swatch').forEach(x => x.classList.toggle('on', x === el)); },
+  'bk-save': () => {
+    const { grp, blockId, color, sel } = sheetCtx, o = groupObj(grp), name = $('#bk-name').value.trim();
+    let b = o.blocks.find(x => x.id === blockId);
+    if (!b) o.blocks.push(b = { id: uid() });
+    b.name = name; b.color = color; setBlockMembers(o, b.id, sel); groupDone(grp);
+  },
+  'bk-del': () => { const { grp, blockId } = sheetCtx, o = groupObj(grp); o.blocks = o.blocks.filter(b => b.id !== blockId); normGroups(o); groupDone(grp); },
+  'grp-check': (d, el) => {
+    const on = el.getAttribute('aria-checked') !== 'true';
+    d.idx.split(',').forEach(k => on ? sheetCtx.sel.add(+k) : sheetCtx.sel.delete(+k));
+    el.setAttribute('aria-checked', on); el.querySelector('.check').classList.toggle('on', on);
+  },
+  'ss-open': d => openSuperset(d.g, +d.i),
+  'ss-move': d => { moveUnit(editTpl, +d.i, +d.d); drawPlanEditor(); },
+  'ss-save': () => { const { grp, i, sel } = sheetCtx; if (!sel.size && !listOf(groupObj(grp))[i].ss) return toast('Pick at least one exercise'); setSuperset(groupObj(grp), i, sel); groupDone(grp); },
+  'ss-del': () => { const { grp, i } = sheetCtx; setSuperset(groupObj(grp), i, new Set()); groupDone(grp); },
   'finish': finishSession,
   'discard': () => discardSession(false),
   'entry-menu': d => entryMenu(+d.i),
   'em-uni': (d, el) => { sheetCtx.uni = !sheetCtx.uni; el.classList.toggle('on', sheetCtx.uni); },
-  'em-save': () => { const en = S.active.entries[sheetCtx.i]; const n = parseInt($('#em-rest').value, 10); if (n >= 0) en.rest = n; en.uni = sheetCtx.uni; save('active'); closeSheet(); render(); },
-  'em-up': () => { const i = sheetCtx.i, a = S.active.entries; if (i > 0) { [a[i - 1], a[i]] = [a[i], a[i - 1]]; save('active'); } closeSheet(); render(); },
-  'em-down': () => { const i = sheetCtx.i, a = S.active.entries; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; save('active'); } closeSheet(); render(); },
-  'em-del': async () => { const i = sheetCtx.i; if (await confirmBox('Remove exercise from this workout?', 'Remove', true)) { S.active.entries.splice(i, 1); save('active'); render(); } },
+  'em-save': () => { applyEntryMenu(); groupDone('sess'); },
+  'em-ss': () => { const i = applyEntryMenu(); save('active'); render(); openSuperset('sess', i); },
+  'em-block': d => {
+    const i = applyEntryMenu(), a = S.active, xs = unitAt(a, i).idx.map(k => a.entries[k]);
+    if ((xs[0].block || '') === d.id) return groupDone('sess');
+    const from = xs[0].block, to = d.id || from; // ohne Ziel-Block: direkt hinter den bisherigen Block
+    a.entries = a.entries.filter(x => !xs.includes(x));
+    const last = a.entries.map(x => x.block).lastIndexOf(to);
+    xs.forEach(x => { if (d.id) x.block = d.id; else delete x.block; });
+    a.entries.splice(last >= 0 ? last + 1 : Math.min(i, a.entries.length), 0, ...xs);
+    normGroups(a); groupDone('sess');
+  },
+  'em-up': () => { moveItem(S.active, applyEntryMenu(), -1); groupDone('sess'); },
+  'em-down': () => { moveItem(S.active, applyEntryMenu(), 1); groupDone('sess'); },
+  'em-del': async () => { const i = sheetCtx.i; if (await confirmBox('Remove exercise from this workout?', 'Remove', true)) { S.active.entries.splice(i, 1); normGroups(S.active); groupDone('sess'); } },
   'em-swap': () => { const i = sheetCtx.i; openPicker(id => { const en = S.active.entries[i]; en.exId = id; en.uni = UNI.has(id); delete en.note; en.sets.forEach(s => { s.w = null; s.w2 = null; s.done = false; }); save('active'); render(); }); },
   'pick-filter': (d, el) => { sheetCtx.filter = d.m || null; document.querySelectorAll('#pick-f .chip').forEach(c => c.classList.toggle('sel', c === el)); renderPickList(); },
   'pick': d => { const cb = sheetCtx.pickCb; closeSheet(); cb(d.id); },
-  'pick-close': () => { const back = sheetCtx.back; closeSheet(); if (back) back(); },
+  'pick-close': leaveSheet,
   'pick-new': () => { const cb = sheetCtx.pickCb; openExEditor(null, id => cb(id)); },
   'exm': d => { const e = sheetCtx.exEdit, k = d.m; if (e.primary.includes(k)) { e.primary = e.primary.filter(x => x !== k); e.secondary.push(k); } else if (e.secondary.includes(k)) e.secondary = e.secondary.filter(x => x !== k); else e.primary.push(k); sheetCtx.drawChips(); },
   'exe-cali': (d, el) => { const e = sheetCtx.exEdit; e.cali = !e.cali; el.classList.toggle('on', e.cali); },
@@ -993,11 +1218,11 @@ const actions = {
   'all-ex': () => openPicker(id => openExEditor(id)),
   'new-plan': () => openPlanEditor(null),
   'edit-plan': d => openPlanEditor(d.id),
-  'pl-add': () => openPicker(id => { editTpl.items.push({ exId: id, sets: 3, reps: ex(id).type === 't' ? 30 : 10, rest: S.settings.defaultRest, uni: UNI.has(id) }); drawPlanEditor(); }, drawPlanEditor),
+  'pl-add': d => { const b = d.block; planScroll = $('#sheet').scrollTop; openPicker(id => { addToBlock(editTpl, { exId: id, sets: 3, reps: ex(id).type === 't' ? 30 : 10, rest: S.settings.defaultRest, uni: UNI.has(id) }, b); drawPlanEditor(); }, drawPlanEditor); },
   'pl-uni': (d, el) => { const it = editTpl.items[+d.i]; it.uni = !it.uni; el.classList.toggle('on', it.uni); },
-  'pl-del': d => { editTpl.items.splice(+d.i, 1); drawPlanEditor(); },
-  'pl-up': d => { const i = +d.i, a = editTpl.items; if (i > 0) [a[i - 1], a[i]] = [a[i], a[i - 1]]; drawPlanEditor(); },
-  'pl-down': d => { const i = +d.i, a = editTpl.items; if (i < a.length - 1) [a[i + 1], a[i]] = [a[i], a[i + 1]]; drawPlanEditor(); },
+  'pl-del': d => { editTpl.items.splice(+d.i, 1); normGroups(editTpl); drawPlanEditor(); },
+  'pl-up': d => { moveItem(editTpl, +d.i, -1); drawPlanEditor(); },
+  'pl-down': d => { moveItem(editTpl, +d.i, 1); drawPlanEditor(); },
   'pl-save': () => {
     const t = editTpl; t.name = t.name.trim(); if (!t.name) return toast('Please enter a name');
     const isNew = t.isNew; delete t.isNew;
