@@ -50,7 +50,7 @@ const MUSCLE_TARGETS = {
 // type: 'w' = Gewicht + Wdh., 'bw' = Körpergewicht (Zusatzgewicht optional), 't' = Zeit (Sekunden)
 // Übungen, die zu Calisthenics gehören (Filter in der Auswahl)
 const CALI = new Set(['liegestuetz', 'dips', 'klimmzuege', 'beinheben', 'plank', 'chin_ups', 'australian_rows', 'scap_pullups', 'dead_hang', 'muscle_up', 'ring_dips',
-  'diamond_pushups', 'archer_pushups', 'pseudo_planche_pu', 'pike_pushups', 'hspu', 'handstand', 'l_sit', 'hollow_hold', 'front_lever', 'front_lever_raises',
+  'diamond_pushups', 'archer_pushups', 'pseudo_planche_pu', 'pike_pushups', 'hspu', 'handstand', 'handstand_shapes', 'one_arm_handstand', 'l_sit', 'hollow_hold', 'front_lever', 'front_lever_raises',
   'back_lever', 'planche_lean', 'tuck_planche', 'pistol_squat', 'shrimp_squat', 'nordic_curl', 'dragon_flag', 'skin_the_cat', 'bw_wadenheben', 'hyperextensions', 'crunches', 'russian_twist', 'side_plank', 'ausfallschritte', 'bulgarian']);
 
 const DEFAULT_EXERCISES = [
@@ -116,6 +116,8 @@ const DEFAULT_EXERCISES = [
   ['pike_pushups', 'Pike Push-ups', ['schulter_vorn'], ['trizeps', 'schulter_seite'], 'bw'],
   ['hspu', 'Handstand Push-ups', ['schulter_vorn', 'trizeps'], ['schulter_seite', 'oberer_ruecken'], 'bw'],
   ['handstand', 'Handstand Hold', ['schulter_vorn'], ['schulter_seite', 'nacken', 'bauch', 'unterarme', 'trizeps'], 't'],
+  ['handstand_shapes', 'Handstand Shapes', ['schulter_vorn'], ['schulter_seite', 'nacken', 'bauch', 'unterarme', 'trizeps'], 't'],
+  ['one_arm_handstand', 'One-arm Handstand (OAH)', ['schulter_vorn', 'schulter_seite'], ['nacken', 'schraege_bauch', 'unterarme', 'trizeps'], 't'],
   ['l_sit', 'L-Sit', ['bauch'], ['trizeps', 'quadrizeps'], 't'],
   ['hollow_hold', 'Hollow Body Hold', ['bauch'], [], 't'],
   ['front_lever', 'Front Lever Hold', ['lat', 'bauch'], ['oberer_ruecken', 'unterarme'], 't'],
@@ -151,7 +153,7 @@ const SAMPLE_PLANS = [
 ];
 
 // Übungen, die standardmäßig pro Seite (einarmig/einbeinig) erfasst werden
-const UNI = new Set(['rudern_kh', 'bulgarian', 'pistol_squat', 'shrimp_squat', 'archer_pushups', 'bw_wadenheben', 'ausfallschritte', 'kabel_seitheben', 'side_plank', 'woodchop']);
+const UNI = new Set(['rudern_kh', 'bulgarian', 'pistol_squat', 'shrimp_squat', 'archer_pushups', 'bw_wadenheben', 'ausfallschritte', 'kabel_seitheben', 'side_plank', 'woodchop', 'one_arm_handstand']);
 
 // Gelenke/Sehnen für die Belastungs-Übersicht
 const JOINTS = { schulter: 'Shoulder', ellbogen: 'Elbow', handgelenk: 'Wrist', knie: 'Knee', huefte: 'Hip & lower back' };
@@ -172,6 +174,8 @@ const JOINT_OVERRIDE = {
   skin_the_cat: { schulter: 1.5, ellbogen: 1.3 },
   muscle_up: { schulter: 1.4, ellbogen: 1.4, handgelenk: 1.2 },
   handstand: { schulter: 1, handgelenk: 1.3 },
+  handstand_shapes: { schulter: 1, handgelenk: 1.3 },
+  one_arm_handstand: { schulter: 1.3, ellbogen: 0.6, handgelenk: 1.6 },
   hspu: { schulter: 1.3, ellbogen: 1, handgelenk: 1.3 },
   ring_dips: { schulter: 1.4, ellbogen: 1.1 },
   dips: { schulter: 1.2, ellbogen: 1 },
