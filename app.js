@@ -66,14 +66,30 @@ let exMap = new Map();
 const rebuildEx = () => { exMap = new Map(S.exercises.map(e => [e.id, e])); };
 const ex = id => exMap.get(id) || { id, name: 'Unknown exercise', primary: [], secondary: [], type: 'w' };
 
-async function load() {
-  await DB.open();
-  S.exercises = (await DB.get('exercises')) || [];
+// Bis v1.5 gab es nur "schultern". Eigene Übungen (auch aus alten Backups) auf vordere/seitliche/hintere Schulter umstellen.
+function splitShoulders(e) {
+  const inP = e.primary.includes('schultern'), inS = e.secondary.includes('schultern');
+  if (!inP && !inS) return;
+  const main = /lateral|side|seit/i.test(e.name) ? 'schulter_seite'
+    : /rear|reverse|face ?pull|\brows?\b|hinter|ruder/i.test(e.name) || (!inP && e.primary.some(m => m === 'lat' || m === 'oberer_ruecken')) ? 'schulter_hinten' : 'schulter_vorn';
+  e.primary = e.primary.flatMap(m => m === 'schultern' ? [main] : [m]);
+  e.secondary = e.secondary.flatMap(m => m === 'schultern' ? [main] : [m]);
+  if (inP && main === 'schulter_vorn') e.secondary.push('schulter_seite');
+}
+// Eingebaute Übungen auf den Stand von data.js bringen, eigene Übungen migrieren
+function syncExercises() {
   for (const d of DEFAULT_EXERCISES) {
     const i = S.exercises.findIndex(e => e.id === d.id);
     if (i < 0) S.exercises.push(clone(d));
     else if (S.exercises[i].builtin) S.exercises[i] = Object.assign(clone(d), { hidden: S.exercises[i].hidden });
   }
+  S.exercises.forEach(splitShoulders);
+}
+
+async function load() {
+  await DB.open();
+  S.exercises = (await DB.get('exercises')) || [];
+  syncExercises();
   S.templates = (await DB.get('templates')) || [];
   S.sessions = (await DB.get('sessions')) || [];
   S.body = (await DB.get('body')) || [];
@@ -116,11 +132,15 @@ function confirmBox(text, okLabel = 'OK', danger = false) {
   });
 }
 
+// Notizfeld wächst mit dem Text mit
+function fitNote(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 2 + 'px'; }
+
 function render(animate) {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === S.tab));
   const v = { train: renderTrain, plans: renderPlans, week: renderWeek, progress: renderProgress, more: renderMore }[S.tab];
   const view = $('#view');
   view.innerHTML = v();
+  view.querySelectorAll('textarea.note').forEach(fitNote);
   if (animate) { view.classList.remove('fade'); void view.offsetWidth; view.classList.add('fade'); }
   updateClock();
 }
@@ -144,7 +164,7 @@ function lastEntryFor(exId, beforeTime = Infinity) {
     const s = S.sessions[i];
     if (s.start >= beforeTime) continue;
     const en = s.entries.find(e => e.exId === exId);
-    if (en && en.sets.length) return { t: s.start, sets: en.sets };
+    if (en && en.sets.length) return { t: s.start, sets: en.sets, note: en.note };
   }
   return null;
 }
@@ -305,6 +325,7 @@ function renderLogger() {
   const fixedTime = a.editOf || a.past;
   setTitle(a.editOf ? 'Edit' : a.past ? 'Log past' : 'Workout', fixedTime ? '' : `<span class="clock" id="clock"></span>`);
   let h = `<div class="card"><input type="text" class="title-input" data-f="sname" value="${esc(a.name)}" aria-label="Name">
+    <textarea class="note" rows="1" data-f="snote" placeholder="📝 Workout notes, e.g. locker number" aria-label="Workout notes">${esc(a.note)}</textarea>
     ${!fixedTime ? (() => { const w = loadWarnings(true).filter(x => x.v.ratio > 1.5); return w.length ? `<div class="load-warn" data-a="load-info">⚠️ <b>${w.map(x => JOINTS[x.j]).join(', ')}</b>: ${w.map(x => x.v.ratio === Infinity ? 'newly loaded' : '+' + Math.round((x.v.ratio - 1) * 100) + '%').join(' / ')} in the last 7 days vs. your average. Better not to push further today.</div>` : ''; })() : ''}
     ${fixedTime ? `<div class="row" style="margin-top:6px"><div class="grow"><label style="margin-top:0">Date & time</label><input type="datetime-local" data-f="sstart" value="${toLocalInput(a.start)}" max="${toLocalInput(Date.now())}"></div>
       <div style="width:96px"><label style="margin-top:0">Duration (min)</label><input type="text" inputmode="numeric" data-f="sdur" value="${a.dur ?? Math.round(((a.end || a.start) - a.start) / 60000)}"></div></div>` : ''}</div>`;
@@ -315,7 +336,8 @@ function renderLogger() {
     h += `<div class="card ex-card ${doneN === en.sets.length && doneN ? 'complete' : ''}"><div class="ex-head"><div class="grow"><h3>${esc(e.name)}</h3>
       <div class="small muted">Rest ${en.rest}s${en.targetReps ? ` · Target ${en.targetReps} ${isT ? 's' : 'reps'}` : ''}${uni ? ' · <span class="tag">per side</span>' : ''}</div></div>
       <button class="iconbtn" data-a="entry-menu" data-i="${i}">⋯</button></div>
-      ${last ? `<div class="last"><span>Last time · ${fmtDate(last.t, { day: '2-digit', month: '2-digit' })}</span><b>${prev.map(s => setLabel(e, s)).join('&nbsp;· ')}</b></div>` : `<div class="last none">First time doing this exercise 🎉</div>`}
+      ${last ? `<div class="last"><span>Last time · ${fmtDate(last.t, { day: '2-digit', month: '2-digit' })}</span><b>${prev.map(s => setLabel(e, s)).join('&nbsp;· ')}</b>${last.note ? `<span class="last-note">📝 ${esc(last.note)}</span>` : ''}</div>` : `<div class="last none">First time doing this exercise 🎉</div>`}
+      <textarea class="note" rows="1" data-f="enote" data-i="${i}" placeholder="📝 Notes" aria-label="Notes for ${esc(e.name)}">${esc(en.note)}</textarea>
       <table class="sets"><tr><th>Set</th><th>Previous</th>${isT ? '' : `<th>${e.type === 'bw' ? '+kg' : 'kg'}</th>`}<th>${isT ? 'Sec' : 'Reps'}</th><th></th></tr>`;
     en.sets.forEach((st, j) => {
       const p = prev && (prev[j] || prev[prev.length - 1]);
@@ -326,14 +348,14 @@ function renderLogger() {
         const phW = ps ? inVal(ps[0]) : '', phR = ps ? inVal(ps[1]) : (en.targetReps || '');
         h += `<tr class="${st.done ? 'done' : ''} ${uni && k === 0 ? 'uni-top' : ''}">
           ${k === 0 ? `<td class="n" ${uni ? 'rowspan="2"' : ''}><span>${j + 1}</span></td>` : ''}
-          <td class="prev">${lbl ? `<b class="side">${lbl}</b>` : ''}${ps ? sideLabel(e, ps[0], ps[1]) : '–'}</td>
+          <td class="prev">${lbl ? `<b class="side">${lbl}</b>` : ''}${ps ? sideLabel(e, ps[0], ps[1]) : '–'}${k === 0 && p && EFFORT[p.rir] ? `<span class="prev-eff">${EFFORT[p.rir].icon} ${EFFORT[p.rir].label}</span>` : ''}</td>
           ${isT ? '' : `<td><input type="text" inputmode="decimal" data-f="${fw}" data-i="${i}" data-j="${j}" value="${inVal(st[fw])}" placeholder="${phW}"></td>`}
           <td><input type="text" inputmode="decimal" data-f="${fr}" data-i="${i}" data-j="${j}" value="${inVal(st[fr])}" placeholder="${phR}"></td>
           ${k === 0 ? `<td ${uni ? 'rowspan="2"' : ''}><button class="chk ${st.done ? 'eff-' + (st.rir || 'ideal') : ''} ${pendingEffort && pendingEffort.i === i && pendingEffort.j === j ? 'pending' : ''}" data-a="toggle-set" data-i="${i}" data-j="${j}">${st.done && st.rir && st.rir !== 'ideal' ? `<span class="eff-ico">${EFFORT[st.rir].icon}</span>` : '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'}</button></td>` : ''}</tr>`;
       });
       if (pendingEffort && pendingEffort.i === i && pendingEffort.j === j)
         h += `<tr class="effort-row"><td colspan="${isT ? 4 : 5}"><div class="effort-pick"><span class="small muted">How hard was set ${j + 1}?</span><div class="effort-btns">
-          ${Object.entries(EFFORT).map(([k, v]) => `<button class="eff eff-${v.cls}" data-a="set-effort" data-k="${k}"><b>${v.icon} ${v.label}</b><span>${v.sub}</span></button>`).join('')}</div></div></td></tr>`;
+          ${Object.entries(EFFORT).map(([k, v]) => `<button class="eff eff-${v.cls}" data-a="set-effort" data-k="${k}"><b>${v.icon} ${v.label}</b><span>${v.sub}</span>${p && p.rir === k ? '<span class="eff-last">last time</span>' : ''}</button>`).join('')}</div></div></td></tr>`;
     });
     h += `</table><div class="row between"><button class="link" data-a="add-set" data-i="${i}">＋ Set</button>
       <button class="link muted" data-a="del-set" data-i="${i}">− Set</button></div></div>`;
@@ -370,8 +392,10 @@ function chooseEffort(k) {
 async function finishSession() {
   const a = clone(S.active);
   a.entries = a.entries.map(en => ({ exId: en.exId, rest: en.rest, uni: !!en.uni,
-    sets: en.sets.filter(s => s.done).map(s => Object.assign(en.uni ? { w: s.w, r: s.r, w2: s.w2 ?? null, r2: s.r2 ?? null } : { w: s.w, r: s.r }, s.rir ? { rir: s.rir } : {})) })).filter(en => en.sets.length);
-  if (!a.entries.length) {
+    sets: en.sets.filter(s => s.done).map(s => Object.assign(en.uni ? { w: s.w, r: s.r, w2: s.w2 ?? null, r2: s.r2 ?? null } : { w: s.w, r: s.r }, s.rir ? { rir: s.rir } : {})),
+    ...(en.note?.trim() ? { note: en.note.trim() } : {}) })).filter(en => en.sets.length || en.note);
+  if (a.note?.trim()) a.note = a.note.trim(); else delete a.note;
+  if (!a.entries.some(en => en.sets.length)) {
     if (await confirmBox('No sets completed. Discard workout?', 'Discard', true)) discardSession(true);
     return;
   }
@@ -380,6 +404,7 @@ async function finishSession() {
   const wasPast = a.past; delete a.past; delete a.dur;
   const prs = [];
   for (const en of a.entries) {
+    if (!en.sets.length) continue;
     const e = ex(en.exId);
     const score = st => e.type === 'w' ? setE1rm(st) : e.type === 'bw' ? (setMaxW(st) ? e1rm(setMaxW(st), setMaxR(st)) * 1000 : setMaxR(st)) : setMaxR(st);
     const best = Math.max(...en.sets.map(score));
@@ -532,19 +557,19 @@ function deletePlanNow(id) {
 }
 
 /* ---------- Woche ---------- */
-function zone(n) {
-  const { targetMin: lo, targetMax: hi } = S.settings;
-  if (n <= 0) return { c: '#3a4150', k: 'none' };
-  if (n < 4) return { c: '#ff6b6b', k: 'low' };
-  if (n < lo) return { c: '#ffb547', k: 'mid' };
-  if (n <= hi) return { c: '#34d399', k: 'ok' };
-  return { c: '#60a5fa', k: 'high' };
+const ZONES = { none: '#3a4150', low: '#ff6b6b', mid: '#ffb547', ok: '#34d399', high: '#60a5fa' };
+// Wochenziel eines Muskels: eigener Wert oder Empfehlung
+function targetFor(k) { const c = S.settings.targets?.[k]; return c ? { lo: c[0], hi: c[1], own: true } : { lo: MUSCLE_TARGETS[k][0], hi: MUSCLE_TARGETS[k][1], own: false }; }
+// Unter dieser Satzzahl gilt ein Muskel als kaum trainiert: 4 Sätze, bei kleinem Ziel die Hälfte davon
+const lowLimit = lo => Math.min(4, lo / 2);
+function zone(k, n) {
+  const { lo, hi } = targetFor(k);
+  return n <= 0 ? 'none' : n < lowLimit(lo) ? 'low' : n < lo ? 'mid' : n <= hi ? 'ok' : 'high';
 }
 function renderWeek() {
   const ws = weekStart(Date.now()) + S.weekOffset * 7 * DAY, we = ws + 7 * DAY;
   const sess = S.sessions.filter(s => s.start >= ws && s.start < we);
   const isCur = S.weekOffset === 0;
-  const { targetMin: lo, targetMax: hi } = S.settings;
   setTitle('Week', `<button class="iconbtn" data-a="science" aria-label="Info">ⓘ</button>`);
   const m = muscleSets(sess);
   let h = `<div class="row between" style="margin-bottom:12px"><button class="iconbtn" data-a="wk" data-d="-1">‹</button>
@@ -558,69 +583,108 @@ function renderWeek() {
     <div class="stat"><b>${sess.reduce((a, s) => a + sessHardCount(s), 0)}</b><span>hard sets</span></div>
     <div class="stat"><b>${fmtNum(Math.round(sess.reduce((a, s) => a + sessVolume(s), 0) / 100) / 10)} t</b><span>volume</span></div></div></div>`;
   h += `<div class="card"><h2>Muscles worked</h2>${bodySvg(m)}
-    <div class="legend"><span><i style="background:${zone(0).c}"></i>0</span><span><i style="background:${zone(1).c}"></i>&lt;4</span><span><i style="background:${zone(4).c}"></i>4–${lo - 1}</span><span><i style="background:${zone(lo).c}"></i>${lo}–${hi}</span><span><i style="background:${zone(hi + 1).c}"></i>&gt;${hi}</span></div></div>`;
-  const none = Object.keys(MUSCLES).filter(k => m[k] === 0), low = Object.keys(MUSCLES).filter(k => m[k] > 0 && m[k] < 4), mid = Object.keys(MUSCLES).filter(k => m[k] >= 4 && m[k] < lo);
+    <div class="legend"><span><i style="background:${ZONES.none}"></i>none</span><span><i style="background:${ZONES.low}"></i>barely</span><span><i style="background:${ZONES.mid}"></i>below target</span><span><i style="background:${ZONES.ok}"></i>on target</span><span><i style="background:${ZONES.high}"></i>above</span></div></div>`;
+  const inZone = z => Object.keys(MUSCLES).filter(k => zone(k, m[k]) === z);
+  const none = inZone('none'), low = inZone('low'), mid = inZone('mid');
+  const missChip = (k, cls) => `<span class="chip ${cls}">${MUSCLES[k]} · ${fmtNum(m[k])} of ${targetFor(k).lo}</span>`;
   h += `<div class="card"><h2>${isCur ? 'Still missing' : 'What was missing'}</h2>`;
-  if (!none.length && !low.length && !mid.length) h += `<div class="chip good">All muscle groups in the target range 👏</div>`;
+  if (!none.length && !low.length && !mid.length) h += `<div class="chip good">Every muscle group has reached its target 👏</div>`;
   if (none.length) h += `<div class="small muted">Not trained at all</div>${none.map(k => `<span class="chip bad">${MUSCLES[k]}</span>`).join('')}`;
-  if (low.length) h += `<div class="small muted" style="margin-top:8px">Barely trained (under 4 sets)</div>${low.map(k => `<span class="chip bad">${MUSCLES[k]} · ${fmtNum(m[k])}</span>`).join('')}`;
-  if (mid.length) h += `<div class="small muted" style="margin-top:8px">Below the target of ${lo} sets</div>${mid.map(k => `<span class="chip warn">${MUSCLES[k]} · ${fmtNum(m[k])}</span>`).join('')}`;
+  if (low.length) h += `<div class="small muted" style="margin-top:8px">Barely trained</div>${low.map(k => missChip(k, 'bad')).join('')}`;
+  if (mid.length) h += `<div class="small muted" style="margin-top:8px">Below target</div>${mid.map(k => missChip(k, 'warn')).join('')}`;
   h += `</div>`;
-  const max = Math.max(hi * 1.3, ...Object.values(m));
-  h += `<div class="card"><div class="row between"><h2 style="margin:0">Sets per muscle</h2><button class="link small" data-a="science">Target ${lo}–${hi} ⓘ</button></div>
-    <div class="small muted" style="margin:4px 0 8px">🔥 Max and 💪 Solid count fully, 🌱 easy sets ${fmtNum(S.settings.easyWeight ?? 0.25)}. Secondary muscles count half.${(() => { const ez = sess.reduce((a, s) => a + sessSetCount(s) - sessHardCount(s), 0); return ez ? ` This week: ${ez} easy sets.` : ''; })()}</div>
-    ${Object.entries(MUSCLES).map(([k, v]) => `<div class="bar-row"><span>${v}</span><div class="bar"><span class="band" style="left:${lo / max * 100}%;width:${(hi - lo) / max * 100}%"></span><div style="width:${Math.min(100, m[k] / max * 100)}%;background:${zone(m[k]).c}"></div></div><span style="text-align:right">${fmtNum(m[k])}</span></div>`).join('')}</div>`;
+  const max = Math.max(...Object.keys(MUSCLES).map(k => targetFor(k).hi * 1.15), ...Object.values(m));
+  h += `<div class="card"><div class="row between"><h2 style="margin:0">Sets per muscle</h2><button class="link small" data-a="science">Targets ⓘ</button></div>
+    <div class="small muted" style="margin:4px 0 8px">🔥 Max and 💪 Solid count fully, 🌱 easy sets ${fmtNum(S.settings.easyWeight ?? 0.25)}. Secondary muscles count half.${(() => { const ez = sess.reduce((a, s) => a + sessSetCount(s) - sessHardCount(s), 0); return ez ? ` This week: ${ez} easy sets.` : ''; })()} Tap a muscle to change its target.</div>
+    ${Object.entries(MUSCLES).map(([k, v]) => { const { lo, hi } = targetFor(k);
+      return `<div class="bar-row muscle-row tap" data-a="target" data-m="${k}"><span>${v}</span><div class="bar"><span class="band" style="left:${lo / max * 100}%;width:${(hi - lo) / max * 100}%"></span><div style="width:${Math.min(100, m[k] / max * 100)}%;background:${ZONES[zone(k, m[k])]}"></div></div><span class="val"><b>${fmtNum(m[k])}</b> / ${lo}–${hi}</span></div>`; }).join('')}</div>`;
   if (isCur) h += renderLoadCard();
   h += `<div class="card"><h2>Workouts</h2>${sess.length ? sess.map(sessionRow).join('') : '<div class="muted small">No workouts this week.</div>'}</div>`;
   return h;
 }
+function targetRows() {
+  return Object.entries(MUSCLES).map(([k, v]) => { const { lo, hi, own } = targetFor(k);
+    return `<div class="list-item tap" data-a="target" data-m="${k}" data-back="1"><div class="grow">${v}${own ? ' <span class="tag">custom</span>' : ''}</div><b>${lo}–${hi}</b><span class="chev">›</span></div>`; }).join('');
+}
+function openTargets() {
+  openSheet(`<div class="sheet-head"><h2>Weekly sets per muscle</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    <div class="small muted">Tap a muscle to change its target. Secondary muscles count half a set.</div>
+    ${targetRows()}
+    ${Object.keys(S.settings.targets || {}).length ? '<button class="btn sec block" style="margin-top:10px" data-a="targets-reset">Reset all to recommended</button>' : ''}
+    <button class="link small" data-a="science">Where do these numbers come from?</button>`);
+}
+function openTarget(k, back) {
+  const { lo, hi, own } = targetFor(k), [rl, rh, why] = MUSCLE_TARGETS[k];
+  openSheet(`<div class="sheet-head"><h2>${MUSCLES[k]}: sets per week</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    <div class="row"><div class="grow"><label>From</label><input type="text" inputmode="numeric" id="tg-lo" class="big-input" value="${lo}"></div>
+      <div class="grow"><label>To</label><input type="text" inputmode="numeric" id="tg-hi" class="big-input" value="${hi}"></div></div>
+    <div class="note-view"><b>Recommended: ${rl}–${rh}</b><br>${why}</div>
+    <button class="btn block" style="margin-top:14px" data-a="target-save">Save</button>
+    ${own ? `<button class="btn sec block" style="margin-top:10px" data-a="target-reset">Use recommended (${rl}–${rh})</button>` : ''}`);
+  sheetCtx = { target: k, back };
+}
+function setTarget(k, range) {
+  const t = { ...S.settings.targets };
+  if (range) t[k] = range; else delete t[k];
+  S.settings.targets = t; save('settings');
+  const back = sheetCtx.back; closeSheet(); render(); if (back) openTargets();
+}
 function showScience() {
-  const { targetMin: lo, targetMax: hi } = S.settings;
   openSheet(`<div class="sheet-head"><h2>How many sets per week?</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
     <div class="prose">
-    <p><b>Short version:</b> For muscle growth, roughly <b>10–20 hard sets per muscle group per week</b> is a good range. A muscle already grows measurably <b>from about 4 sets</b>, and more sets bring more, but with diminishing returns.</p>
+    <p><b>Short version:</b> For muscle growth, roughly <b>10–20 hard sets per muscle group per week</b> is a good general range. More sets bring more growth, but with diminishing returns. The app adjusts that range for each muscle, and you can change every target.</p>
     <p><b>What the research says</b></p>
     <ul>
-      <li><b>Schoenfeld et al. 2017</b> (meta-analysis): each additional weekly set gave a bit more growth. 10+ sets per week produced clearly more growth than fewer than 5.</li>
-      <li><b>Baz-Valle et al. 2022</b> (systematic review): recommend 12–20 sets per muscle per week as a default for trained lifters. Going above 20 mostly showed no clear extra benefit (exception: triceps).</li>
-      <li><b>Pelland et al. 2024/25</b> (largest meta-regression so far): growth keeps rising with volume, but flatter and flatter. For <b>strength</b> the curve flattens much earlier; a few sets per week give most of the effect. Indirect sets (e.g. triceps during bench press) count as half a set there, exactly like in this app.</li>
+      <li><b>Schoenfeld et al. 2017</b> (meta-analysis): each additional weekly set gave a bit more growth. 10+ sets per week produced more growth than fewer than 5.</li>
+      <li><b>Baz-Valle et al. 2022</b> (systematic review): 12–20 sets per muscle per week as a default for trained lifters. Going above 20 showed no clear extra benefit for quads and biceps, but did for <b>triceps</b>.</li>
+      <li><b>Heaselgrave et al. 2019</b>: 9, 18 or 27 weekly sets for the <b>biceps</b>. All groups grew, without a significant difference.</li>
+      <li><b>Pelland et al.</b> (large meta-regression): growth keeps rising with volume, but flatter and flatter. Counting indirect sets (e.g. triceps during bench press) as half a set fit the data best, exactly like in this app.</li>
+      <li><b>Campos et al. 2020</b> (muscle activation): the bench press works the <b>front delts</b> but barely the side and rear delts. The overhead press works front and side delts. That's why the app tracks the three heads separately.</li>
     </ul>
-    <p><b>What that means for you</b></p>
+    <p><b>How the targets per muscle were set</b></p>
+    <p><b>To be honest:</b> no study has found an exact optimum for every single muscle. Only the general range is well supported, plus some data for biceps, triceps and quads. The other differences follow the coaching guidelines of RP Strength and how much a muscle already works in other exercises. For forearms, traps, lower back, abs, obliques, side glutes and adductors the numbers are estimates.</p>
+    <p>"Small muscle = fewer sets" is only partly true: biceps and front delts get by with less, but triceps and side delts often do well with more.</p>
+    ${targetRows()}
+    <p style="margin-top:14px"><b>What the colors mean</b></p>
     <ul>
-      <li><span class="dot" style="background:${zone(1).c}"></span>under 4 sets: barely a stimulus</li>
-      <li><span class="dot" style="background:${zone(4).c}"></span>4–${lo - 1}: works, more maintenance or slow progress</li>
-      <li><span class="dot" style="background:${zone(lo).c}"></span>${lo}–${hi}: good range for building muscle</li>
-      <li><span class="dot" style="background:${zone(hi + 1).c}"></span>over ${hi}: possible, but watch your recovery</li>
+      <li><span class="dot" style="background:${ZONES.low}"></span>barely trained: under 4 sets (or under half of a small target)</li>
+      <li><span class="dot" style="background:${ZONES.mid}"></span>below target: works, more maintenance or slow progress</li>
+      <li><span class="dot" style="background:${ZONES.ok}"></span>on target: good range for building muscle</li>
+      <li><span class="dot" style="background:${ZONES.high}"></span>above target: possible, but watch your recovery</li>
     </ul>
-    <p class="small muted">A "hard set" ends about 0–3 reps short of failure. With injuries or tendon issues, stay at the low end and spare the affected area. You can change the target range under <b>More</b>.</p>
+    <p class="small muted">A "hard set" ends about 0–3 reps short of failure. With injuries or tendon issues, stay at the low end and spare the affected area.</p>
     <p class="small"><b>Sources</b><br>
     <a href="https://researchgate.net/profile/Brad-Schoenfeld/publication/305455324_Dose-response_relationship_between_weekly_resistance_training_volume_and_increases_in_muscle_mass_A_systematic_review_and_meta-analysis/links/59dc0269458515e9ab4527d6/Dose-response-relationship-between-weekly-resistance-training-volume-and-increases-in-muscle-mass-A-systematic-review-and-meta-analysis.pdf" target="_blank" rel="noopener">Schoenfeld, Ogborn & Krieger 2017, J Sports Sci</a><br>
     <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC8884877/" target="_blank" rel="noopener">Baz-Valle et al. 2022, J Hum Kinet</a><br>
-    <a href="https://sportrxiv.org/index.php/server/preprint/view/460" target="_blank" rel="noopener">Pelland et al., Resistance Training Dose Response (meta-regression)</a></p></div>`);
+    <a href="https://pubmed.ncbi.nlm.nih.gov/30160627/" target="_blank" rel="noopener">Heaselgrave et al. 2019, Int J Sports Physiol Perform</a><br>
+    <a href="https://sportrxiv.org/index.php/server/preprint/view/460" target="_blank" rel="noopener">Pelland et al., Resistance Training Dose Response (meta-regression)</a><br>
+    <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC7706677/" target="_blank" rel="noopener">Campos et al. 2020, J Hum Kinet: deltoid activation</a><br>
+    <a href="https://help.rpstrength.com/hc/en-us/articles/32433236733591-Front-Delts" target="_blank" rel="noopener">RP Strength: volume guides per muscle (coaching experience, not a study)</a></p></div>`);
 }
 function isoWeek(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 3 - (d.getDay() + 6) % 7); const w1 = new Date(d.getFullYear(), 0, 4); return 1 + Math.round(((d - w1) / DAY - 3 + (w1.getDay() + 6) % 7) / 7); }
 function bodySvg(m) {
-  const c = k => zone(m[k]).c;
+  const c = k => ZONES[zone(k, m[k])];
   const base = 'rgba(255,255,255,.07)';
   const front = `<svg viewBox="0 0 100 210"><text x="50" y="207" fill="#9aa1b1" font-size="8" text-anchor="middle">front</text>
     <circle cx="50" cy="14" r="10" fill="${base}"/><rect x="45" y="23" width="10" height="8" fill="${base}"/>
     <path d="M33 32 L67 32 L64 96 L36 96 Z" fill="${base}"/>
-    <ellipse cx="29" cy="40" rx="8" ry="7" fill="${c('schultern')}"/><ellipse cx="71" cy="40" rx="8" ry="7" fill="${c('schultern')}"/>
+    <path d="M44 26 L44 32 L34 33 Z" fill="${c('nacken')}"/><path d="M56 26 L56 32 L66 33 Z" fill="${c('nacken')}"/>
+    <ellipse cx="24" cy="42" rx="4.5" ry="8" fill="${c('schulter_seite')}"/><ellipse cx="76" cy="42" rx="4.5" ry="8" fill="${c('schulter_seite')}"/><ellipse cx="31" cy="39.5" rx="4.5" ry="6.5" fill="${c('schulter_vorn')}"/><ellipse cx="69" cy="39.5" rx="4.5" ry="6.5" fill="${c('schulter_vorn')}"/>
     <rect x="34" y="34" width="15" height="19" rx="5" fill="${c('brust')}"/><rect x="51" y="34" width="15" height="19" rx="5" fill="${c('brust')}"/>
     <ellipse cx="24" cy="59" rx="5" ry="11" fill="${c('bizeps')}"/><ellipse cx="76" cy="59" rx="5" ry="11" fill="${c('bizeps')}"/>
     <ellipse cx="20" cy="84" rx="4.5" ry="12" fill="${c('unterarme')}"/><ellipse cx="80" cy="84" rx="4.5" ry="12" fill="${c('unterarme')}"/>
-    <rect x="39" y="56" width="22" height="36" rx="6" fill="${c('bauch')}"/>
-    <rect x="35" y="99" width="14" height="48" rx="7" fill="${c('quadrizeps')}"/><rect x="51" y="99" width="14" height="48" rx="7" fill="${c('quadrizeps')}"/>
+    <rect x="42" y="56" width="16" height="36" rx="5" fill="${c('bauch')}"/><rect x="35.5" y="57" width="5.5" height="32" rx="2.7" fill="${c('schraege_bauch')}"/><rect x="59.0" y="57" width="5.5" height="32" rx="2.7" fill="${c('schraege_bauch')}"/>
+    <rect x="33" y="99" width="12" height="48" rx="6" fill="${c('quadrizeps')}"/><rect x="55" y="99" width="12" height="48" rx="6" fill="${c('quadrizeps')}"/><rect x="45.8" y="101" width="3.6" height="28" rx="1.8" fill="${c('adduktoren')}"/><rect x="50.6" y="101" width="3.6" height="28" rx="1.8" fill="${c('adduktoren')}"/>
     <ellipse cx="41" cy="170" rx="5.5" ry="18" fill="${c('waden')}"/><ellipse cx="59" cy="170" rx="5.5" ry="18" fill="${c('waden')}"/></svg>`;
   const back = `<svg viewBox="0 0 100 210"><text x="50" y="207" fill="#9aa1b1" font-size="8" text-anchor="middle">back</text>
     <circle cx="50" cy="14" r="10" fill="${base}"/><rect x="45" y="23" width="10" height="8" fill="${base}"/>
-    <path d="M38 29 L62 29 L67 52 L33 52 Z" fill="${c('oberer_ruecken')}"/>
-    <ellipse cx="29" cy="40" rx="8" ry="7" fill="${c('schultern')}"/><ellipse cx="71" cy="40" rx="8" ry="7" fill="${c('schultern')}"/>
+    <path d="M36 35 L64 35 L67 53 L33 53 Z" fill="${c('oberer_ruecken')}"/><path d="M45 25 L55 25 L66 34 L34 34 Z" fill="${c('nacken')}"/>
+    <ellipse cx="24" cy="42" rx="4.5" ry="8" fill="${c('schulter_seite')}"/><ellipse cx="76" cy="42" rx="4.5" ry="8" fill="${c('schulter_seite')}"/><ellipse cx="31" cy="39.5" rx="4.5" ry="6.5" fill="${c('schulter_hinten')}"/><ellipse cx="69" cy="39.5" rx="4.5" ry="6.5" fill="${c('schulter_hinten')}"/>
     <path d="M34 54 L48 54 L48 78 L38 74 Z" fill="${c('lat')}"/><path d="M66 54 L52 54 L52 78 L62 74 Z" fill="${c('lat')}"/>
     <rect x="39" y="79" width="22" height="14" rx="4" fill="${c('unterer_ruecken')}"/>
     <ellipse cx="24" cy="59" rx="5" ry="11" fill="${c('trizeps')}"/><ellipse cx="76" cy="59" rx="5" ry="11" fill="${c('trizeps')}"/>
     <ellipse cx="20" cy="84" rx="4.5" ry="12" fill="${c('unterarme')}"/><ellipse cx="80" cy="84" rx="4.5" ry="12" fill="${c('unterarme')}"/>
-    <ellipse cx="42" cy="104" rx="8.5" ry="9" fill="${c('gesaess')}"/><ellipse cx="58" cy="104" rx="8.5" ry="9" fill="${c('gesaess')}"/>
+    <ellipse cx="35.5" cy="98" rx="3.5" ry="6.5" fill="${c('abduktoren')}"/><ellipse cx="64.5" cy="98" rx="3.5" ry="6.5" fill="${c('abduktoren')}"/><ellipse cx="43" cy="105" rx="6.8" ry="8.5" fill="${c('gesaess')}"/><ellipse cx="57" cy="105" rx="6.8" ry="8.5" fill="${c('gesaess')}"/>
     <rect x="35" y="115" width="14" height="34" rx="7" fill="${c('beinbeuger')}"/><rect x="51" y="115" width="14" height="34" rx="7" fill="${c('beinbeuger')}"/>
     <ellipse cx="41" cy="170" rx="5.5" ry="18" fill="${c('waden')}"/><ellipse cx="59" cy="170" rx="5.5" ry="18" fill="${c('waden')}"/></svg>`;
   return `<div class="body-wrap">${front}${back}</div>`;
@@ -678,7 +742,7 @@ function renderProgress() {
   const cw = weekStart(Date.now());
   const weeks = Array.from({ length: 12 }, (_, i) => { const ws = cw - (11 - i) * 7 * DAY; return { label: fmtDate(ws, { day: '2-digit', month: '2-digit' }), y: S.sessions.filter(s => s.start >= ws && s.start < ws + 7 * DAY).length }; });
   h += `<div class="card"><div class="row between"><h2 style="margin:0">Workouts per week</h2><span class="small muted">${S.sessions.length} total</span></div><div class="chart">${barChart(weeks)}</div></div>`;
-  const used = [...new Set(S.sessions.slice().reverse().flatMap(s => s.entries.map(e => e.exId)))];
+  const used = [...new Set(S.sessions.slice().reverse().flatMap(s => s.entries.filter(e => e.sets.length).map(e => e.exId)))];
   if (!used.length) return h + `<div class="empty">Once you've saved workouts, you'll see your progress per exercise here.</div>`;
   if (!S.progEx || !used.includes(S.progEx)) S.progEx = used[0];
   const e = ex(S.progEx), hist = exHistory(S.progEx), M = metricsFor(e);
@@ -738,8 +802,9 @@ function showSession(id) {
   sheetCtx = { sid: id };
   openSheet(`<div class="sheet-head"><h2>${esc(s.name)}</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
     <div class="small muted">${fmtDate(s.start, { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}, ${new Date(s.start).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${fmtDur(s.end - s.start)}</div>
-    <div class="stats" style="margin:12px 0"><div class="stat"><b>${s.entries.length}</b><span>exercises</span></div><div class="stat"><b>${sessSetCount(s)}</b><span>sets</span></div><div class="stat"><b>${fmtNum(sessVolume(s))}</b><span>kg volume</span></div></div>
-    ${s.entries.map(en => { const e = ex(en.exId); return `<div class="card inner"><b>${esc(e.name)}</b><div class="small" style="margin-top:4px">${en.sets.map((st, i) => `<span class="chip">${i + 1}. ${setLabel(e, st)}</span>`).join('')}</div></div>`; }).join('')}
+    ${s.note ? `<div class="note-view">📝 ${esc(s.note)}</div>` : ''}
+    <div class="stats" style="margin:12px 0"><div class="stat"><b>${s.entries.filter(en => en.sets.length).length}</b><span>exercises</span></div><div class="stat"><b>${sessSetCount(s)}</b><span>sets</span></div><div class="stat"><b>${fmtNum(sessVolume(s))}</b><span>kg volume</span></div></div>
+    ${s.entries.map(en => { const e = ex(en.exId); return `<div class="card inner"><b>${esc(e.name)}</b><div class="small" style="margin-top:4px">${en.sets.map((st, i) => `<span class="chip">${i + 1}. ${setLabel(e, st)}</span>`).join('') || '<span class="muted">No sets</span>'}</div>${en.note ? `<div class="note-view">📝 ${esc(en.note)}</div>` : ''}</div>`; }).join('')}
     <div class="row"><button class="btn sec grow" data-a="edit-session">Edit</button><button class="btn danger grow" data-a="del-session">Delete</button></div>`);
 }
 
@@ -749,9 +814,7 @@ function renderMore() {
   const st = S.settings;
   const custom = S.exercises.filter(e => !e.builtin);
   return `<div class="card"><h2>Settings</h2>
-    <label>Target range: sets per muscle group per week</label>
-    <div class="row"><input type="text" inputmode="numeric" data-f="set-targetMin" value="${st.targetMin}"><span class="muted">to</span><input type="text" inputmode="numeric" data-f="set-targetMax" value="${st.targetMax}"></div>
-    <button class="link small" data-a="science">Why ${st.targetMin}–${st.targetMax}? See the research</button>
+    <div class="list-item tap" data-a="targets"><div class="grow">Weekly sets per muscle<div class="small muted">${Object.keys(st.targets || {}).length ? `${Object.keys(st.targets).length} custom, others recommended` : 'Recommended targets for each muscle'}</div></div><span class="chev">›</span></div>
     <label>Easy sets (🌱) count toward muscle volume as</label>
     <div class="seg">${[[0, 'nothing'], [0.25, '¼ set'], [0.5, '½ set']].map(([v, l]) => `<button class="${(st.easyWeight ?? 0.25) === v ? 'on' : ''}" data-a="easy-w" data-v="${v}">${l}</button>`).join('')}</div>
     <label>Default rest (seconds)</label><input type="text" inputmode="numeric" data-f="set-defaultRest" value="${st.defaultRest}">
@@ -769,7 +832,7 @@ function renderMore() {
     <button class="btn danger block" style="margin-top:10px" data-a="wipe">Delete all data</button></div>
   <div class="small muted" style="text-align:center">Workout · Version ${APP_VERSION}</div>`;
 }
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 
 async function exportData() {
   const data = { app: 'workout', version: 2, exportedAt: new Date().toISOString(), exercises: S.exercises.filter(e => !e.builtin || e.hidden), templates: S.templates, sessions: S.sessions, body: S.body, settings: S.settings };
@@ -795,7 +858,7 @@ async function importData(file) {
     S.sessions = byId(S.sessions, d.sessions).sort((a, b) => a.start - b.start);
     S.body = byId(S.body, d.body || []).sort((a, b) => a.t - b.t);
     if (d.settings) S.settings = Object.assign({}, S.settings, d.settings);
-    rebuildEx(); await save('exercises', 'templates', 'sessions', 'body', 'settings'); render(); toast('Import complete');
+    syncExercises(); rebuildEx(); await save('exercises', 'templates', 'sessions', 'body', 'settings'); render(); toast('Import complete');
   } catch (e) { toast('Import failed: ' + e.message, 4000); }
 }
 
@@ -865,9 +928,11 @@ document.addEventListener('input', e => {
   const f = e.target.dataset.f; if (!f) return;
   const v = e.target.value;
   if (['w', 'r', 'w2', 'r2'].includes(f)) { const { i, j } = e.target.dataset; S.active.entries[i].sets[j][f] = num(v); save('active'); }
+  else if (f === 'snote') { S.active.note = v; fitNote(e.target); save('active'); }
+  else if (f === 'enote') { S.active.entries[e.target.dataset.i].note = v; fitNote(e.target); save('active'); }
   else if (f === 'sname') { S.active.name = v; save('active'); }
   else if (f === 'sdur') { const n = parseInt(v, 10); if (n > 0) { S.active.dur = n; save('active'); } }
-  else if (f.startsWith('set-')) { const n = parseInt(v, 10); if (n > 0) { S.settings[f.slice(4)] = n; if (S.settings.targetMax < S.settings.targetMin) S.settings.targetMax = S.settings.targetMin; save('settings'); } }
+  else if (f.startsWith('set-')) { const n = parseInt(v, 10); if (n > 0) { S.settings[f.slice(4)] = n; save('settings'); } }
 });
 document.addEventListener('change', e => {
   if (e.target.dataset.f === 'sstart' && e.target.value) { const t = new Date(e.target.value).getTime(); if (t && t <= Date.now()) { S.active.start = t; save('active'); render(); } else toast('The date can\'t be in the future'); }
@@ -903,7 +968,7 @@ const actions = {
   'em-up': () => { const i = sheetCtx.i, a = S.active.entries; if (i > 0) { [a[i - 1], a[i]] = [a[i], a[i - 1]]; save('active'); } closeSheet(); render(); },
   'em-down': () => { const i = sheetCtx.i, a = S.active.entries; if (i < a.length - 1) { [a[i + 1], a[i]] = [a[i], a[i + 1]]; save('active'); } closeSheet(); render(); },
   'em-del': async () => { const i = sheetCtx.i; if (await confirmBox('Remove exercise from this workout?', 'Remove', true)) { S.active.entries.splice(i, 1); save('active'); render(); } },
-  'em-swap': () => { const i = sheetCtx.i; openPicker(id => { const en = S.active.entries[i]; en.exId = id; en.uni = UNI.has(id); en.sets.forEach(s => { s.w = null; s.w2 = null; s.done = false; }); save('active'); render(); }); },
+  'em-swap': () => { const i = sheetCtx.i; openPicker(id => { const en = S.active.entries[i]; en.exId = id; en.uni = UNI.has(id); delete en.note; en.sets.forEach(s => { s.w = null; s.w2 = null; s.done = false; }); save('active'); render(); }); },
   'pick-filter': (d, el) => { sheetCtx.filter = d.m || null; document.querySelectorAll('#pick-f .chip').forEach(c => c.classList.toggle('sel', c === el)); renderPickList(); },
   'pick': d => { const cb = sheetCtx.pickCb; closeSheet(); cb(d.id); },
   'pick-close': () => { const back = sheetCtx.back; closeSheet(); if (back) back(); },
@@ -942,6 +1007,17 @@ const actions = {
   'pl-remove': () => { const id = editTpl.id; closeSheet(); deletePlanNow(id); },
   'wk': d => { S.weekOffset = Math.min(0, S.weekOffset + +d.d); render(true); },
   'science': showScience,
+  'targets': openTargets,
+  'target': d => openTarget(d.m, !!d.back),
+  'target-save': () => {
+    const lo = parseInt($('#tg-lo').value, 10), hi = parseInt($('#tg-hi').value, 10);
+    if (!(lo >= 1) || !(hi <= 60)) return toast('Please enter numbers from 1 to 60');
+    if (hi < lo) return toast('"To" must not be smaller than "From"');
+    const [rl, rh] = MUSCLE_TARGETS[sheetCtx.target];
+    setTarget(sheetCtx.target, lo === rl && hi === rh ? null : [lo, hi]); toast('Target saved');
+  },
+  'target-reset': () => setTarget(sheetCtx.target, null),
+  'targets-reset': () => { const old = S.settings.targets; S.settings.targets = {}; save('settings'); render(); openTargets(); toast('Targets reset', 4000, { label: 'Undo', fn: () => { S.settings.targets = old; save('settings'); render(); if (!$('#modal').classList.contains('hidden')) openTargets(); } }); },
   'load-info': showLoadInfo,
   'load-detail': d => showLoadDetail(d.j),
   'easy-w': d => { S.settings.easyWeight = +d.v; save('settings'); render(); },
