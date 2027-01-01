@@ -141,16 +141,16 @@ const DEFAULT_SETTINGS = {
   weekStartsMonday: true,
 };
 
-// Beispielpläne: [Name, Gruppe, [[Übung, Sätze, Wdh/Sek, Pause]]]
+// Mitgelieferte Routinen: [Name, Kurzinfo, [[Übung, Sätze, Wdh/Sek, Pause]]]
+// Beim One Arm Handstand zählt "Sätze" für rechts, links sind es halb so viele (siehe splitCounts).
+// Reihenfolge: Push A, Pull A, Legs, Push B, Pull B. Der OAH-Tag ist ein freiwilliges Extra.
 const SAMPLE_PLANS = [
-  ['Push (Chest, Shoulders, Triceps)', 'Gym', [['bankdruecken', 4, 8, 120], ['schraegbank_kh', 3, 10], ['schulterdruecken', 3, 10], ['seitheben', 3, 15, 60], ['trizepsdruecken', 3, 12, 60]]],
-  ['Pull (Back, Biceps)', 'Gym', [['latzug', 4, 10, 120], ['rudern_lh', 3, 10], ['kabelrudern', 3, 12], ['face_pulls', 3, 15, 60], ['bizepscurls', 3, 12, 60]]],
-  ['Legs & Abs', 'Gym', [['kniebeuge', 4, 8, 150], ['rum_kreuzheben', 3, 10, 120], ['beinpresse', 3, 12], ['beinbeuger_m', 3, 12, 60], ['wadenheben', 4, 15, 60], ['kabel_crunch', 3, 15, 60]]],
-  ['Full Body Gym', 'Gym', [['kniebeuge', 3, 8, 120], ['bankdruecken', 3, 8, 120], ['rudern_kh', 3, 10], ['schulterdruecken', 3, 10], ['rum_kreuzheben', 3, 10], ['crunches', 3, 15, 60]]],
-  ['Cali Push', 'Calisthenics', [['dips', 4, 8, 120], ['pseudo_planche_pu', 3, 10, 90], ['pike_pushups', 3, 8, 90], ['diamond_pushups', 3, 12, 60], ['l_sit', 3, 20, 60]]],
-  ['Cali Pull', 'Calisthenics', [['klimmzuege', 4, 6, 150], ['australian_rows', 3, 12, 90], ['chin_ups', 3, 8, 120], ['front_lever_raises', 3, 6, 90], ['hollow_hold', 3, 30, 60]]],
-  ['Cali Legs & Core', 'Calisthenics', [['bulgarian', 3, 10, 90], ['pistol_squat', 3, 5, 90], ['nordic_curl', 3, 5, 120], ['bw_wadenheben', 3, 15, 60], ['beinheben', 3, 10, 60], ['plank', 3, 45, 60]]],
-  ['Cali Skills', 'Calisthenics', [['handstand', 5, 30, 90], ['front_lever', 4, 10, 120], ['planche_lean', 4, 20, 90], ['muscle_up', 4, 3, 150]]],
+  ['Push A (Shoulders)', 'Handstand focus', [['one_arm_handstand', 4, 10, 120], ['hspu', 4, 6, 150], ['schraegbank_kh', 3, 10, 120], ['kabelzug_cross', 3, 12, 90], ['seitheben', 3, 15, 60], ['trizepsdruecken', 3, 12, 60]]],
+  ['Pull A (Vertical)', 'Pull-up focus', [['klimmzuege', 4, 8, 150], ['kabelrudern', 3, 10, 120], ['latzug', 3, 12, 90], ['rear_delt_kabel', 3, 15, 60], ['hammercurls', 2, 15, 60]]],
+  ['Legs & Core', 'Once a week', [['kniebeuge', 3, 8, 150], ['rum_kreuzheben', 3, 10, 120], ['bulgarian', 2, 10, 90], ['beinbeuger_m', 3, 12, 60], ['wadenheben', 3, 15, 60], ['kabel_crunch', 2, 15, 60]]],
+  ['Push B (Chest)', 'Handstand and bench', [['one_arm_handstand', 4, 10, 120], ['hspu', 3, 6, 150], ['kh_bankdruecken', 4, 8, 120], ['butterfly', 3, 12, 90], ['kabel_seitheben', 3, 15, 60], ['overhead_trizeps', 3, 12, 60]]],
+  ['Pull B (Rows)', 'Row focus', [['rudern_kh', 4, 10, 120], ['latzug', 3, 10, 120], ['kabelrudern', 3, 12, 90], ['face_pulls', 3, 15, 60], ['hammercurls', 2, 15, 60]]],
+  ['OAH Day', 'Optional extra', [['one_arm_handstand', 6, 10, 150], ['handstand', 3, 30, 90], ['wrist_curl', 2, 15, 60]]],
 ];
 
 // Übungen, die standardmäßig pro Seite (einarmig/einbeinig) erfasst werden
