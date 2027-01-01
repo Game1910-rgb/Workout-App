@@ -50,9 +50,11 @@ const MUSCLE_TARGETS = {
 // type: 'w' = Gewicht + Wdh., 'bw' = Körpergewicht (Zusatzgewicht optional), 't' = Zeit (Sekunden)
 // Übungen, die zu Calisthenics gehören (Filter in der Auswahl)
 const CALI = new Set(['liegestuetz', 'dips', 'klimmzuege', 'beinheben', 'plank', 'chin_ups', 'australian_rows', 'scap_pullups', 'dead_hang', 'muscle_up', 'ring_dips',
-  'diamond_pushups', 'archer_pushups', 'pseudo_planche_pu', 'pike_pushups', 'hspu', 'handstand', 'l_sit', 'hollow_hold', 'front_lever', 'front_lever_raises',
+  'diamond_pushups', 'archer_pushups', 'pseudo_planche_pu', 'pike_pushups', 'hspu', 'handstand', 'one_arm_handstand', 'l_sit', 'hollow_hold', 'front_lever', 'front_lever_raises',
   'back_lever', 'planche_lean', 'tuck_planche', 'pistol_squat', 'shrimp_squat', 'nordic_curl', 'dragon_flag', 'skin_the_cat', 'bw_wadenheben', 'hyperextensions', 'crunches', 'russian_twist', 'side_plank', 'ausfallschritte', 'bulgarian']);
 
+// Getrennte Sätze für links und rechts (split) und Assistenz pro Satz (assist)
+const OAH_ID = 'one_arm_handstand';
 const DEFAULT_EXERCISES = [
   ['bankdruecken', 'Bench Press (Barbell)', ['brust'], ['trizeps', 'schulter_vorn']],
   ['schraegbank_kh', 'Incline Bench Press (Dumbbell)', ['brust', 'schulter_vorn'], ['trizeps']],
@@ -116,6 +118,7 @@ const DEFAULT_EXERCISES = [
   ['pike_pushups', 'Pike Push-ups', ['schulter_vorn'], ['trizeps', 'schulter_seite'], 'bw'],
   ['hspu', 'Handstand Push-ups', ['schulter_vorn', 'trizeps'], ['schulter_seite', 'oberer_ruecken'], 'bw'],
   ['handstand', 'Handstand Hold', ['schulter_vorn'], ['schulter_seite', 'nacken', 'bauch', 'unterarme', 'trizeps'], 't'],
+  ['one_arm_handstand', 'One Arm Handstand', ['schulter_vorn', 'schulter_seite', 'unterarme'], ['nacken', 'trizeps', 'schraege_bauch', 'bauch'], 't'],
   ['l_sit', 'L-Sit', ['bauch'], ['trizeps', 'quadrizeps'], 't'],
   ['hollow_hold', 'Hollow Body Hold', ['bauch'], [], 't'],
   ['front_lever', 'Front Lever Hold', ['lat', 'bauch'], ['oberer_ruecken', 'unterarme'], 't'],
@@ -129,7 +132,7 @@ const DEFAULT_EXERCISES = [
   ['dragon_flag', 'Dragon Flag', ['bauch'], ['lat'], 'bw'],
   ['skin_the_cat', 'Skin the Cat', ['lat', 'schulter_vorn'], ['bizeps', 'bauch'], 'bw'],
   ['bw_wadenheben', 'Single-leg Calf Raise', ['waden'], [], 'bw'],
-].map(([id, name, p, s, type]) => ({ id, name, primary: p, secondary: s, type: type || 'w', builtin: true, cali: CALI.has(id) }));
+].map(([id, name, p, s, type]) => ({ id, name, primary: p, secondary: s, type: type || 'w', builtin: true, cali: CALI.has(id), ...(id === OAH_ID ? { split: true, assist: true } : {}) }));
 
 const DEFAULT_SETTINGS = {
   easyWeight: 0.25,      // so viel zählt ein leichter Satz fürs Muskelvolumen
@@ -172,6 +175,7 @@ const JOINT_OVERRIDE = {
   skin_the_cat: { schulter: 1.5, ellbogen: 1.3 },
   muscle_up: { schulter: 1.4, ellbogen: 1.4, handgelenk: 1.2 },
   handstand: { schulter: 1, handgelenk: 1.3 },
+  one_arm_handstand: { schulter: 1.3, ellbogen: 1, handgelenk: 1.6 },
   hspu: { schulter: 1.3, ellbogen: 1, handgelenk: 1.3 },
   ring_dips: { schulter: 1.4, ellbogen: 1.1 },
   dips: { schulter: 1.2, ellbogen: 1 },
