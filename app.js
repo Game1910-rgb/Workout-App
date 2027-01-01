@@ -484,8 +484,8 @@ function renderTrain() {
     h += `<div class="card warn-card"><b>Backup due</b><div class="small muted">Your data only lives on this iPhone. Export it now and then to the Files app or iCloud.</div>
       <button class="btn sm" style="margin-top:8px" data-a="export">Back up now</button></div>`;
   h += `<div class="card"><h2>My routines</h2>`;
-  if (!S.templates.length) h += `<div class="muted small">No routines yet. Create some under <b>Routines</b> or use the samples.</div>
-    <button class="btn sec sm" style="margin-top:8px" data-a="sample-plans">Browse sample routines</button>`;
+  if (!S.templates.length) h += `<div class="muted small">No routines yet. Create some under <b>Routines</b> or add the ready-made ones.</div>
+    <button class="btn sec sm" style="margin-top:8px" data-a="sample-plans">Browse ready-made routines</button>`;
   for (const t of S.templates) h += `<div class="list-item"><div class="grow"><b>${esc(t.name)}</b>
       <div class="small muted clamp">${esc(t.items.map(i => ex(i.exId).name).join(', ')) || 'empty'}</div></div>
       <button class="btn sm" data-a="start-tpl" data-id="${t.id}">Start</button></div>`;
@@ -761,13 +761,13 @@ function openExEditor(id, after) {
 function renderPlans() {
   setTitle('Routines', `<button class="btn sm" data-a="new-plan">＋ New</button>`);
   if (!S.templates.length) return `<div class="empty">No routines yet.<br><br>
-    <button class="btn" data-a="new-plan">Create routine</button><br><br><button class="btn sec" data-a="sample-plans">Browse sample routines</button></div>`;
+    <button class="btn" data-a="new-plan">Create routine</button><br><br><button class="btn sec" data-a="sample-plans">Browse ready-made routines</button></div>`;
   return S.templates.map(t => `<div class="card"><div class="row between"><h3 class="grow" style="margin:0">${esc(t.name)}</h3>
       <button class="iconbtn del" data-a="quick-del-plan" data-id="${t.id}" aria-label="Delete routine">${ICON.trash}</button></div>
     <div style="margin-top:8px">${renderGroupsCompact(t, i => { const e = ex(i.exId), l = lastEntryFor(i.exId);
       return `<div class="plan-line"><span class="muted">${e.split ? `L ${splitCounts(i).L} / R ${splitCounts(i).R} ` : i.sets}×${i.reps || '–'}${e.type === 't' ? ' s' : ''}</span><span class="grow">${esc(e.name)}${i.uni && !e.split ? ' <span class="tag">per side</span>' : ''}</span>${l ? `<span class="small muted">last ${setLabel(e, bestSet(l.sets))}</span>` : ''}</div>`; }) || '<span class="muted small">No exercises</span>'}</div>
     <div class="row" style="margin-top:12px"><button class="btn sec sm grow" data-a="edit-plan" data-id="${t.id}">Edit</button><button class="btn sm grow" data-a="start-tpl" data-id="${t.id}">Start</button></div></div>`).join('')
-    + `<button class="btn sec block" data-a="sample-plans">Sample routines (gym & calisthenics)</button>`;
+    + `<button class="btn sec block" data-a="sample-plans">Ready-made routines</button>`;
 }
 let editTpl = null, planScroll = 0;
 function openPlanEditor(id) {
@@ -796,13 +796,21 @@ function drawPlanEditor() {
   sheetCtx = { plan: true }; $('#sheet').scrollTop = planScroll;
   $('#pl-name').addEventListener('input', e => { editTpl.name = e.target.value; });
 }
+// Wer einen eigenen One Arm Handstand angelegt hat, bekommt ihn in die Routine (samt Verlauf), sonst die eingebaute Übung
+function sampleExId(id) {
+  if (id !== OAH_ID) return id;
+  const own = S.exercises.filter(e => isOah(e) && !e.hidden);
+  if (!own.length || S.exercises.some(e => e.id === OAH_ID && !e.hidden && lastEntryFor(OAH_ID))) return id;
+  return (own.find(e => lastEntryFor(e.id)) || own[0]).id;
+}
+const hasSample = name => S.templates.some(t => t.name === name);
 function openSamplePlans() {
-  const has = name => S.templates.some(t => t.name === name);
-  const group = g => SAMPLE_PLANS.map((p, i) => [p, i]).filter(([p]) => p[1] === g).map(([[name, , items], i]) => `<div class="list-item"><div class="grow"><b>${esc(name)}</b>
-      <div class="small muted clamp">${items.map(([id]) => ex(id).name).join(', ')}</div></div>
-      ${has(name) ? '<span class="small muted">✓ added</span>' : `<button class="btn sm" data-a="add-sample" data-i="${i}">＋</button>`}</div>`).join('');
-  openSheet(`<div class="sheet-head"><h2>Sample routines</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
-    <h3>🏋️ Gym</h3>${group('Gym')}<h3 style="margin-top:16px">🤸 Calisthenics</h3>${group('Calisthenics')}
+  const rows = SAMPLE_PLANS.map(([name, info, items], i) => `<div class="list-item"><div class="grow"><b>${esc(name)}</b> <span class="small muted">${esc(info)}</span>
+      <div class="small muted clamp">${items.map(([id]) => esc(ex(sampleExId(id)).name)).join(', ')}</div></div>
+      ${hasSample(name) ? '<span class="small muted">✓ added</span>' : `<button class="btn sm" data-a="add-sample" data-i="${i}" aria-label="Add ${esc(name)}">＋</button>`}</div>`).join('');
+  const open = SAMPLE_PLANS.filter(([name]) => !hasSample(name)).length;
+  openSheet(`<div class="sheet-head"><h2>Ready-made routines</h2><button class="iconbtn" onclick="closeSheet()">✕</button></div>
+    ${rows}${open > 1 ? `<button class="btn block" style="margin-top:14px" data-a="add-all-samples">＋ Add all ${open}</button>` : ''}
     <div class="small muted" style="margin-top:12px">You can adjust every routine afterwards.</div>`);
 }
 function openBacklog() {
@@ -816,10 +824,9 @@ function openBacklog() {
     <label>Routine</label><select id="bl-plan"><option value="">Empty workout</option>${S.templates.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select>
     <button class="btn block" style="margin-top:16px" data-a="backlog-go">Continue to exercises</button>`);
 }
-function addSample(i) {
-  const [name, , items] = SAMPLE_PLANS[i];
-  S.templates.push({ id: uid(), name, items: items.map(([exId, sets, reps, rest]) => ({ exId, sets, reps, rest: rest || 90, uni: UNI.has(exId) })) });
-  save('templates'); render(); openSamplePlans(); toast(`"${name}" added`);
+function addSamples(list) {
+  list.forEach(([name, , items]) => S.templates.push({ id: uid(), name, items: items.map(([exId, sets, reps, rest]) => ({ exId: sampleExId(exId), sets, reps, rest: rest || 90, uni: UNI.has(exId) })) }));
+  save('templates'); render(); openSamplePlans(); toast(list.length === 1 ? `"${list[0][0]}" added` : `${list.length} routines added`);
 }
 function deletePlanNow(id) {
   const idx = S.templates.findIndex(t => t.id === id); if (idx < 0) return;
@@ -1112,7 +1119,7 @@ function renderMore() {
     <button class="btn danger block" style="margin-top:10px" data-a="wipe">Delete all data</button></div>
   <div class="small muted" style="text-align:center">Workout · Version ${APP_VERSION}</div>`;
 }
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 
 async function exportData() {
   const data = { app: 'workout', version: 2, exportedAt: new Date().toISOString(), exercises: S.exercises.filter(e => !e.builtin || e.hidden), templates: S.templates, sessions: S.sessions, body: S.body, settings: S.settings };
@@ -1241,7 +1248,8 @@ const actions = {
     const dur = parseInt($('#bl-dur').value, 10) || 60, tid = $('#bl-plan').value;
     closeSheet(); startSession(tid ? S.templates.find(x => x.id === tid) : null, t, dur);
   },
-  'add-sample': d => addSample(+d.i),
+  'add-sample': d => addSamples([SAMPLE_PLANS[+d.i]]),
+  'add-all-samples': () => addSamples(SAMPLE_PLANS.filter(([name]) => !hasSample(name))),
   'quick-del-plan': d => deletePlanNow(d.id),
   'toggle-set': d => toggleSet(+d.i, +d.j),
   'set-effort': d => chooseEffort(d.k),
